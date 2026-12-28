@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import pytest
 
-from gmg_local import parse_status, s32
+from gmg_local import GmgError, Grill, parse_status
+from gmg_local.protocol import s32
 
 
 def _frame(hexstr: str) -> bytes:
@@ -129,7 +130,6 @@ def test_test_cook_frames_decode(
     assert state["profileId"] == profile_id
     assert state["profileStep"] == step
     assert state["stepTimeRemaining"] == remaining
-    assert state["grillType"] == 3
     assert state["apiVersion"] == 6
 
 
@@ -170,7 +170,7 @@ def test_jim_bowie_at_rest_reads_no_profile():
     state = parse_status(JB_AT_REST_2026_10_25)
     assert state["profileActive"] is False
     assert state["stepTimeRemaining"] is None
-    assert (state["grillType"], state["profileId"], state["profileStep"]) == (3, 0, 0)
+    assert (state["profileId"], state["profileStep"]) == (0, 0)
 
 
 @pytest.mark.parametrize("frame", [DB_PRIME_2026_10_18, DB_PRIME_LOW_PELLET])
@@ -183,7 +183,6 @@ def test_prime_track_frames_leave_profile_id_and_step_unparsed(frame):
     """
     state = parse_status(frame)
     assert state["apiVersion"] == 5
-    assert state["grillType"] is None
     assert state["profileId"] is None
     assert state["profileStep"] is None
     assert state["profileActive"] is False
@@ -200,7 +199,7 @@ def test_legacy_layout_needs_api_6():
 
 
 def test_legacy_layout_needs_a_legacy_firmware_track():
-    """Digits at bytes 45-46, as on Prime-track firmware, leave 35-39 unparsed."""
+    """Digits at bytes 45-46, as on Prime-track firmware, leave 36-39 unparsed."""
     frame = bytearray(JB_STEP_1_COUNTING)
     frame[45:47] = b"00"
     assert parse_status(frame)["profileId"] is None
@@ -208,12 +207,54 @@ def test_legacy_layout_needs_a_legacy_firmware_track():
     assert parse_status(frame)["profileId"] == 6
 
 
-@pytest.mark.parametrize("length", [34, 40, 41, 46])
-def test_frames_too_short_for_the_track_leave_35_to_39_unparsed(length):
-    """Short frames still parse through byte 33, as before; 35-39 are None."""
+@pytest.mark.parametrize("api_version", [6, 7])
+@pytest.mark.parametrize("length", [34, 40])
+def test_truncated_api_6_frames_fail_the_whole_parse(length, api_version):
+    """Below 41 bytes an API 6+ frame is a short packet, not a partial status."""
+    frame = bytearray(JB_STEP_1_COUNTING[:length])
+    frame[8] = api_version
+    with pytest.raises(GmgError):
+        parse_status(frame)
+
+
+@pytest.mark.parametrize("length", [34, 40])
+def test_older_firmware_keeps_the_34_byte_floor(length):
+    state = parse_status(DB_PRIME_LOW_PELLET[:length])
+    assert state["apiVersion"] == 5
+    assert state["warnState"] == 0x80
+    assert state["profileId"] is None
+    assert state["profileStep"] is None
+
+
+@pytest.mark.parametrize("length", [41, 46])
+def test_api_6_frames_without_the_track_leave_36_to_39_unparsed(length):
+    """Long enough to accept, but nothing says which layout the frame uses."""
     state = parse_status(JB_STEP_1_COUNTING[:length])
     assert state["profileActive"] is True
     assert state["stepTimeRemaining"] == 287
     assert state["profileId"] is None
     assert state["profileStep"] is None
-    assert state["grillType"] is None
+
+
+@pytest.mark.parametrize("length", [34, 40])
+def test_status_retries_a_truncated_api_6_reply(fake_socket, length):
+    replies = iter([JB_STEP_1_COUNTING[:length], JB_STEP_1_COUNTING])
+    fake_socket(lambda msg: next(replies))
+    grill = Grill("10.0.0.9")
+    assert grill.status(retries=2)["profileStep"] == 1
+    assert grill.last_frame == JB_STEP_1_COUNTING
+
+
+def test_truncated_api_6_replies_are_reported_as_short(fake_socket):
+    fake_socket(lambda msg: JB_STEP_1_COUNTING[:40])
+    grill = Grill("10.0.0.9")
+    with pytest.raises(GmgError, match=r"2 too short: \[40, 40\]"):
+        grill.status(retries=2)
+    assert grill.last_frame is None
+    assert grill.state == {}
+
+
+def test_api_6_reply_missing_its_head_is_reported_as_a_bad_header(fake_socket):
+    fake_socket(lambda msg: JB_STEP_1_COUNTING[13:])
+    with pytest.raises(GmgError, match=r"0 too short: \[\], 1 bad header: \[39\]"):
+        Grill("10.0.0.9").status(retries=1)

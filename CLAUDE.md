@@ -75,7 +75,7 @@ Home Assistant. Don't put I/O in it.
   **verbatim** rather than stripped on a guess. If the echo question is ever
   settled, `parse_firmware` is the one place to change.
 - **Bytes 34-51 arrive and are mostly discarded.** A healthy grill answers with ~52 bytes and
-  this decodes through 33, plus grill type, profile id and step at 35-39 on legacy-track
+  this decodes through 33, plus profile id and step at 36-39 on legacy-track
   firmware only (gated on API >= 6 and `SU`/`WI` at bytes 45-46); GMG's Prime app reads
   those fields one byte earlier. On both captured frames (Daniel Boone Prime and Jim Bowie), 41-51
   are the firmware string in ASCII: the `UN!` reply minus `UN` and the underscore.

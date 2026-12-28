@@ -32,7 +32,6 @@ from .protocol import (
     parse_firmware,
     parse_status,
     poll_interval_for,
-    s32,
     u16,
     u32,
 )
@@ -53,7 +52,6 @@ __all__ = [
     "parse_firmware",
     "parse_status",
     "poll_interval_for",
-    "s32",
     "u16",
     "u32",
     "FIRE_STATE",

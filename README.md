@@ -38,7 +38,7 @@ Requires Python 3.11+. No dependencies.
 ## What the status frame contains
 
 A healthy grill answers `UR001!` with **52 bytes**; this library decodes through
-byte 33, plus the profile id and step at 35-39 on legacy-track firmware. Rows
+byte 33, plus the profile id and step at 36-39 on legacy-track firmware. Rows
 marked *not parsed* are documented here but not returned by `parse_status()`.
 
 Temperatures are **16-bit little-endian pairs**. Reading only the low byte wraps
@@ -58,7 +58,7 @@ anything above 255, so a 350 °F grill reports as 94 °F - `u16(94, 1) == 350`.
 | 32 | fire state | 0 Default, 1 Off, 2 Startup, 3 Running, 4 Cool Down, 5 Fail, 198 Cold Smoke |
 | 33 | **fire state progress** | see below |
 | 34 | profile end mode, by name only | not parsed; neither GMG app reads it; see below |
-| 35 | grill type | `grillType`; legacy-track firmware only; see below |
+| 35 | grill type | not parsed; legacy-track firmware only; see below |
 | 36-37 | profile id | `profileId`; 16-bit LE; legacy-track firmware only |
 | 38-39 | profile step | `profileStep`; 16-bit LE, zero-based; legacy-track firmware only |
 | 40 | **undecoded** | zero, except `0x03` on `DB020002_1.2` |
@@ -117,7 +117,7 @@ was predicted from it before that frame was taken.
 
 Both come to exactly 11 characters, the width of the field. This library does
 not return it; `Grill.firmware()` reads `UN!` and remains the supported source.
-It reads only the track code at bytes 45-46, to decide whether bytes 35-39
+It reads only the track code at bytes 45-46, to decide whether bytes 36-39
 can be parsed ([below](#bytes-20-23-31-and-35-39-cook-profiles)).
 
 `gmg` 0.0.4 defines `pelletAlarm1 = 48` and `pelletAlarm2 = 50`, though its own
@@ -138,7 +138,7 @@ reports where it is.
 |---|---|---|
 | 20-23 | `stepTimeRemaining` | seconds left on the **current step**, or `None` |
 | 31 | `grillMode`, `profileActive` | 1 while a profile runs, 0 otherwise |
-| 35 | `grillType` | GMG's grill type code; the Jim Bowie reports 3 |
+| 35 | not parsed | GMG's grill type code; the Jim Bowie reports 3 |
 | 36-37 | `profileId` | the number the app gave the profile |
 | 38-39 | `profileStep` | the current step, counting from 0 |
 
@@ -146,7 +146,9 @@ reports where it is.
 apps, read from their code. The legacy app shows 20-23 as a countdown on the
 current step only, so it is the step's time, not the whole profile's. Both apps
 treat byte 31 equal to 1 as "profile running". The legacy app reads 35-39 only
-from a frame of at least 41 bytes with API version 6 or higher.
+from a frame of at least 41 bytes with API version 6 or higher. A shorter reply
+reporting API 6 or higher is treated as truncated: `status()` retries it and
+`parse_status()` raises. Older firmware keeps the 34-byte minimum.
 
 **Seen live.** A three-step test cook on the maintainer's Jim Bowie
 (`UNJB02SUF0_2.3`, API 6, 2026-12-28) confirmed every field: 5 minutes each at
@@ -182,11 +184,10 @@ step and a paused flag one byte earlier, at 35-36, 37-38 and 39. The one
 Prime-track frame captured, `DB020002_1.2`, fits that layout: byte 35 is 0 and
 a `0x03` sits at byte 40, where the legacy app's frames have the grill type at
 35. That frame was taken at rest, so it cannot settle which layout running
-profiles use. This library therefore reads 35-39 only when the frame names a
+profiles use. This library therefore reads 36-39 only when the frame names a
 legacy firmware track: bytes 45-46, inside the firmware text, read `SU` or
 `WI`, the two tracks GMG's legacy app knows. On Prime-track firmware, digits
-sit there (`DB020002` gives `00`), and `grillType`, `profileId` and
-`profileStep` are `None`. Byte 31 and the countdown come before the
+sit there (`DB020002` gives `00`), and `profileId` and `profileStep` are `None`. Byte 31 and the countdown come before the
 disagreement and parse on every firmware.
 
 A Daniel Boone frame on `DB02SUF0_2.3` published with `gmg` 0.0.4 also has its

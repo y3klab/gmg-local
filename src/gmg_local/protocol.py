@@ -19,7 +19,6 @@ from .const import (
     OFFSET_GRILL_MODE,
     OFFSET_GRILL_SET_TEMP,
     OFFSET_GRILL_TEMP,
-    OFFSET_GRILL_TYPE,
     OFFSET_POWER_STATE,
     OFFSET_PROBE_1_SET_TEMP,
     OFFSET_PROBE_1_TEMP,
@@ -33,6 +32,7 @@ from .const import (
     POLL_IDLE,
     PROFILE_FIELDS_MIN_API,
     PROFILE_FIELDS_MIN_LEN,
+    STATUS_MIN_LEN,
     STEP_TIME_NONE,
 )
 
@@ -73,8 +73,23 @@ def s32(b0: int, b1: int, b2: int, b3: int) -> int:
     return value - (1 << 32) if value & 0x80000000 else value
 
 
+def status_min_len(frame: Sequence[int]) -> int:
+    """The fewest bytes this status frame must have to be parsed.
+
+    Firmware reporting API version 6 or higher (byte 8) must reach the length
+    GMG's legacy app requires before reading bytes 35..39. Older firmware
+    genuinely sends shorter frames and needs only the bytes always parsed.
+    """
+    if (
+        len(frame) > OFFSET_API_VERSION
+        and frame[OFFSET_API_VERSION] >= PROFILE_FIELDS_MIN_API
+    ):
+        return PROFILE_FIELDS_MIN_LEN
+    return STATUS_MIN_LEN
+
+
 def _has_legacy_profile_layout(frame: Sequence[int]) -> bool:
-    """Whether bytes 35..39 can be read at GMG's legacy-app offsets.
+    """Whether bytes 36..39 can be read at GMG's legacy-app offsets.
 
     GMG's legacy app reads them from a frame of at least 41 bytes with API
     version 6 or higher. GMG's Prime app reads the same fields one byte earlier,
@@ -83,7 +98,7 @@ def _has_legacy_profile_layout(frame: Sequence[int]) -> bool:
     (``SU`` or ``WI`` at bytes 45..46). Anything else is left unparsed rather
     than read at offsets that may be wrong.
     """
-    if len(frame) < max(PROFILE_FIELDS_MIN_LEN, OFFSET_FIRMWARE_TRACK + 2):
+    if len(frame) < OFFSET_FIRMWARE_TRACK + 2:
         return False
     if frame[OFFSET_API_VERSION] < PROFILE_FIELDS_MIN_API:
         return False
@@ -102,19 +117,25 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
     reporting those values, so the whole parse fails instead and the caller keeps
     its last known-good reading.
 
-    Three fields are ``None`` by design, not because the frame was short:
+    A frame is too short below 34 bytes, or below 41 when it reports API version
+    6 or higher - see :func:`status_min_len`.
+
+    Three fields can be ``None`` in a successful parse:
 
     - ``stepTimeRemaining`` is ``None`` when bytes 20-23 read ``-1``, meaning no
       countdown (no profile, or the step's timer has not started yet).
-    - ``grillType``, ``profileId`` and ``profileStep`` (bytes 35-39) are
-      ``None`` unless the frame is at least 41 bytes, reports API version 6 or
-      higher, and names a legacy firmware track. Prime-track firmware lays
-      these bytes out differently, and that layout is not yet confirmed.
+    - ``profileId`` and ``profileStep`` (bytes 36-39) are ``None`` unless the
+      frame reports API version 6 or higher and names a legacy firmware track
+      at bytes 45-46. Prime-track firmware lays these bytes out differently,
+      and that layout is not yet confirmed.
 
     ``profileStep`` is zero-based. A finished profile is not in the frame: it
     shows as ``profileActive`` going from ``True`` to ``False``.
     """
     try:
+        needed = status_min_len(frame)
+        if len(frame) < needed:
+            raise GmgError(f"{len(frame)} bytes is too short (need >= {needed})")
         state: dict[str, Any] = {
             # PowerState: 0 Off, 1 On, 2 Fan, 3 Cold Smoke.
             # 'on' is a legacy alias for 'powerState'; both are the same byte.
@@ -161,9 +182,8 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
             frame[OFFSET_STEP_TIME_REMAINING + 3],
         )
         state["stepTimeRemaining"] = None if remaining == STEP_TIME_NONE else remaining
-        # Bytes 35-39: None unless the frame is known to use the legacy layout.
+        # Bytes 36-39: None unless the frame is known to use the legacy layout.
         legacy = _has_legacy_profile_layout(frame)
-        state["grillType"] = frame[OFFSET_GRILL_TYPE] if legacy else None
         state["profileId"] = (
             u16(frame[OFFSET_PROFILE_ID], frame[OFFSET_PROFILE_ID + 1])
             if legacy

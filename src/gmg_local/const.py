@@ -73,16 +73,16 @@ GRILL_MODE_PROFILE = 1
 OFFSET_FIRE_STATE = 32
 OFFSET_FIRE_STATE_PROGRESS = 33
 
-# Bytes 35..39 on legacy-track firmware. GMG's legacy Android app reads them
-# only from a frame of at least 41 bytes with API version 6 or higher. GMG's
-# Prime app reads profile id, step and a paused flag one byte earlier (35, 37,
-# 39), and the one Prime-track frame captured fits that layout, so these
-# offsets are applied only when the frame names a legacy firmware track - see
-# :data:`LEGACY_FIRMWARE_TRACKS`.
-OFFSET_GRILL_TYPE = 35
+# Bytes 35..39 on legacy-track firmware; 35 is GMG's grill type code, not
+# parsed. GMG's legacy Android app reads them only from a frame of at least 41
+# bytes with API version 6 or higher. GMG's Prime app reads profile id, step and
+# a paused flag one byte earlier (35, 37, 39), and the one Prime-track frame
+# captured fits that layout, so these offsets are applied only when the frame
+# names a legacy firmware track - see :data:`LEGACY_FIRMWARE_TRACKS`.
 OFFSET_PROFILE_ID = 36  # + 37 high byte
 OFFSET_PROFILE_STEP = 38  # + 39 high byte, zero-based
-#: Shortest frame whose bytes 35..39 are read, per GMG's legacy app.
+#: Shortest usable frame at API version 6 or higher: GMG's legacy app requires
+#: this length before reading bytes 35..39.
 PROFILE_FIELDS_MIN_LEN = 41
 #: Lowest API version (byte 8) whose bytes 35..39 are read, per GMG's legacy app.
 PROFILE_FIELDS_MIN_API = 6
@@ -95,8 +95,8 @@ OFFSET_FIRMWARE_TRACK = 45  # + 46
 LEGACY_FIRMWARE_TRACKS = (b"SU", b"WI")
 
 #: Shortest frame the parser can read, given the highest offset it always
-#: touches (33). The profile fields at 35..39 are read only from longer frames
-#: and are ``None`` otherwise - see :data:`PROFILE_FIELDS_MIN_LEN`.
+#: touches (33). Frames reporting API version 6 or higher must be at least
+#: :data:`PROFILE_FIELDS_MIN_LEN` bytes instead.
 #:
 #: A healthy grill answers ``UR001!`` with **52** bytes. Anything shorter is a
 #: truncated or stray datagram, not data: retry it like a timeout rather than
@@ -104,7 +104,7 @@ LEGACY_FIRMWARE_TRACKS = (b"SU", b"WI")
 #: short packet into "every entity unavailable".
 STATUS_MIN_LEN = 34
 
-#: Frame length actually observed from a healthy grill. Bytes 35..39 are parsed
+#: Frame length actually observed from a healthy grill. Bytes 36..39 are parsed
 #: on legacy-track firmware only, and bytes 45..46 are read only to tell the
 #: track; the rest of 34..51 is received and not parsed. On every captured frame
 #: (Daniel Boone Prime and Jim Bowie) bytes 41..51 are the firmware string in

@@ -24,7 +24,7 @@ from .const import (
     STATUS_MIN_LEN,
     UDP_PORT,
 )
-from .protocol import GmgError, parse_firmware, parse_status
+from .protocol import GmgError, parse_firmware, parse_status, status_min_len
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -96,17 +96,19 @@ class Grill:
             if candidate is None:
                 silent += 1
                 continue
-            if len(candidate) < STATUS_MIN_LEN:
+            has_header = candidate.startswith(STATUS_HEADER)
+            needed = status_min_len(candidate) if has_header else STATUS_MIN_LEN
+            if len(candidate) < needed:
                 short.append(len(candidate))
                 _LOGGER.debug(
                     "Short status packet from %s: %d bytes (need >= %d) - retrying: %s",
                     self._ip,
                     len(candidate),
-                    STATUS_MIN_LEN,
+                    needed,
                     candidate.hex(" "),
                 )
                 continue
-            if candidate[: len(STATUS_HEADER)] != STATUS_HEADER:
+            if not has_header:
                 bad_header.append(len(candidate))
                 _LOGGER.debug(
                     "Status packet from %s has the wrong header: %d bytes, "
