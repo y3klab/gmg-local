@@ -107,7 +107,7 @@ public implementations disagree on their values. This library returns
 ### Bytes 41-51: firmware text
 
 Bytes 41-51 hold the grill's `UN!` reply in ASCII, without the leading `UN` and
-without the underscore. All four captured frames follow the rule; the Jim Bowie's
+without the underscore. Every captured frame follows the rule; the Jim Bowie's
 was predicted from it before that frame was taken.
 
 | grill | `UN!` reply | bytes 41-51 |
@@ -187,8 +187,9 @@ a `0x03` sits at byte 40, where the legacy app's frames have the grill type at
 profiles use. This library therefore reads 36-39 only when the frame names a
 legacy firmware track: bytes 45-46, inside the firmware text, read `SU` or
 `WI`, the two tracks GMG's legacy app knows. On Prime-track firmware, digits
-sit there (`DB020002` gives `00`), and `profileId` and `profileStep` are `None`. Byte 31 and the countdown come before the
-disagreement and parse on every firmware.
+sit there (`DB020002` gives `00`), and `profileId` and `profileStep` are `None`.
+Byte 31 and the countdown come before the disagreement and parse on every
+firmware.
 
 A Daniel Boone frame on `DB02SUF0_2.3` published with `gmg` 0.0.4 also has its
 `0x03` at byte 35, so byte 35 follows the firmware track, not the model.
@@ -212,9 +213,10 @@ and watched these bytes move.
 
 ### Captured frames
 
-The four genuine full frames this project has, from two grills. Read at the
-documented offsets, every decoded field lands on a plausible value for a grill
-that is switched off.
+Four genuine full frames from two grills, all taken with the grill off. Read at
+the documented offsets, every decoded field lands on a plausible value for a
+grill that is switched off. The frames from the 2026-12-28 test cook are in
+`tests/test_captured_frames.py`.
 
 #### Daniel Boone Prime
 

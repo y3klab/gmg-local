@@ -225,8 +225,8 @@ def parse_firmware(raw: bytes) -> str:
 
 #: Model prefixes at bytes 2-3 of the ``UN!`` reply (after the ``UN``).
 #: Conservative on purpose: JB is verified against hardware (an owner-confirmed
-#: Jim Bowie reporting ``UNJB02SUF0_2.3``, 2026-07-30); DB is corroborated by
-#: GMG's own ``DBWF`` app-manual designator but has not been seen on hardware.
+#: Jim Bowie reporting ``UNJB02SUF0_2.3``, 2026-07-30), and DB against a
+#: contributor's Daniel Boone Prime reporting ``UNDB020002_1.2`` (README.md).
 #: Anything else returns ``None`` rather than a guess.
 _MODEL_PREFIXES = {
     "JB": "Jim Bowie",
