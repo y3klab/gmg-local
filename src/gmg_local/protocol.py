@@ -10,19 +10,30 @@ import logging
 from typing import Any, Sequence
 
 from .const import (
+    GRILL_MODE_PROFILE,
+    LEGACY_FIRMWARE_TRACKS,
     OFFSET_API_VERSION,
     OFFSET_FIRE_STATE,
     OFFSET_FIRE_STATE_PROGRESS,
+    OFFSET_FIRMWARE_TRACK,
+    OFFSET_GRILL_MODE,
     OFFSET_GRILL_SET_TEMP,
     OFFSET_GRILL_TEMP,
+    OFFSET_GRILL_TYPE,
     OFFSET_POWER_STATE,
     OFFSET_PROBE_1_SET_TEMP,
     OFFSET_PROBE_1_TEMP,
     OFFSET_PROBE_2_SET_TEMP,
     OFFSET_PROBE_2_TEMP,
+    OFFSET_PROFILE_ID,
+    OFFSET_PROFILE_STEP,
+    OFFSET_STEP_TIME_REMAINING,
     OFFSET_WARN_STATE,
     POLL_ACTIVE,
     POLL_IDLE,
+    PROFILE_FIELDS_MIN_API,
+    PROFILE_FIELDS_MIN_LEN,
+    STEP_TIME_NONE,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +64,33 @@ def u32(b0: int, b1: int, b2: int, b3: int) -> int:
     )
 
 
+def s32(b0: int, b1: int, b2: int, b3: int) -> int:
+    """Combine a little-endian 32-bit quad as a signed (two's complement) value.
+
+    Used by the step time remaining (20..23), where ``ff ff ff ff`` is ``-1``.
+    """
+    value = u32(b0, b1, b2, b3)
+    return value - (1 << 32) if value & 0x80000000 else value
+
+
+def _has_legacy_profile_layout(frame: Sequence[int]) -> bool:
+    """Whether bytes 35..39 can be read at GMG's legacy-app offsets.
+
+    GMG's legacy app reads them from a frame of at least 41 bytes with API
+    version 6 or higher. GMG's Prime app reads the same fields one byte earlier,
+    and the one Prime-track frame captured (``DB020002_1.2``) fits its layout,
+    so this also requires the frame's own firmware text to name a legacy track
+    (``SU`` or ``WI`` at bytes 45..46). Anything else is left unparsed rather
+    than read at offsets that may be wrong.
+    """
+    if len(frame) < max(PROFILE_FIELDS_MIN_LEN, OFFSET_FIRMWARE_TRACK + 2):
+        return False
+    if frame[OFFSET_API_VERSION] < PROFILE_FIELDS_MIN_API:
+        return False
+    track = bytes(frame[OFFSET_FIRMWARE_TRACK : OFFSET_FIRMWARE_TRACK + 2])
+    return track in LEGACY_FIRMWARE_TRACKS
+
+
 def parse_status(frame: Sequence[int]) -> dict[str, Any]:
     """Decode a status frame into a flat dict.
 
@@ -63,6 +101,18 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
     into ``{field: None, ...}`` would be indistinguishable from a grill genuinely
     reporting those values, so the whole parse fails instead and the caller keeps
     its last known-good reading.
+
+    Three fields are ``None`` by design, not because the frame was short:
+
+    - ``stepTimeRemaining`` is ``None`` when bytes 20-23 read ``-1``, meaning no
+      countdown (no profile, or the step's timer has not started yet).
+    - ``grillType``, ``profileId`` and ``profileStep`` (bytes 35-39) are
+      ``None`` unless the frame is at least 41 bytes, reports API version 6 or
+      higher, and names a legacy firmware track. Prime-track firmware lays
+      these bytes out differently, and that layout is not yet confirmed.
+
+    ``profileStep`` is zero-based. A finished profile is not in the frame: it
+    shows as ``profileActive`` going from ``True`` to ``False``.
     """
     try:
         state: dict[str, Any] = {
@@ -98,7 +148,32 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
                 frame[OFFSET_WARN_STATE + 3],
             ),
             "apiVersion": frame[OFFSET_API_VERSION],
+            # Byte 31, GMG's `grillMode`: 1 while a profile runs. Raw, plus the
+            # boolean both GMG apps derive from it.
+            "grillMode": frame[OFFSET_GRILL_MODE],
+            "profileActive": frame[OFFSET_GRILL_MODE] == GRILL_MODE_PROFILE,
         }
+        # Bytes 20-23: the current step's countdown in seconds; -1 is none.
+        remaining = s32(
+            frame[OFFSET_STEP_TIME_REMAINING],
+            frame[OFFSET_STEP_TIME_REMAINING + 1],
+            frame[OFFSET_STEP_TIME_REMAINING + 2],
+            frame[OFFSET_STEP_TIME_REMAINING + 3],
+        )
+        state["stepTimeRemaining"] = None if remaining == STEP_TIME_NONE else remaining
+        # Bytes 35-39: None unless the frame is known to use the legacy layout.
+        legacy = _has_legacy_profile_layout(frame)
+        state["grillType"] = frame[OFFSET_GRILL_TYPE] if legacy else None
+        state["profileId"] = (
+            u16(frame[OFFSET_PROFILE_ID], frame[OFFSET_PROFILE_ID + 1])
+            if legacy
+            else None
+        )
+        state["profileStep"] = (
+            u16(frame[OFFSET_PROFILE_STEP], frame[OFFSET_PROFILE_STEP + 1])
+            if legacy
+            else None
+        )
     except Exception as err:
         raise GmgError(f"could not parse status frame: {err}") from err
 

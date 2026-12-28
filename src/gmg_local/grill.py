@@ -52,6 +52,9 @@ class Grill:
         self._serial_number = serial_number
         self._firmware = ""
         self.state: dict[str, Any] = {}
+        #: The raw bytes of the last status reply accepted by :meth:`status`,
+        #: kept so a consumer can show it for diagnosis. ``None`` until then.
+        self.last_frame: bytes | None = None
 
         # The grill serves ONE client at a time, so serialize our own traffic:
         # a status poll landing on top of a set_temp loses one of the two.
@@ -124,6 +127,7 @@ class Grill:
                 f"{len(bad_header)} bad header: {bad_header})"
             )
 
+        self.last_frame = bytes(raw)
         self.state = parse_status(list(raw))
         return self.state
 

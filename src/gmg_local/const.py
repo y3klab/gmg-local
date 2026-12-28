@@ -50,6 +50,14 @@ OFFSET_GRILL_SET_TEMP = 6  # + 7 high byte
 OFFSET_API_VERSION = 8
 OFFSET_PROBE_2_TEMP = 16  # + 17 high byte
 OFFSET_PROBE_2_SET_TEMP = 18  # + 19 high byte
+#: The current profile step's remaining time: signed 32-bit little-endian
+#: seconds, 20..23. GMG's legacy app shows it as the countdown on the current
+#: step only; its cloud API calls it ``profileRemainingTime``. ``-1``
+#: (``ff ff ff ff``) means no countdown: no profile, or a step whose timer has
+#: not started because the grill is not yet near the step's setpoint.
+OFFSET_STEP_TIME_REMAINING = 20  # 4-byte signed little-endian, 20..23
+#: Value of :data:`OFFSET_STEP_TIME_REMAINING` meaning "no countdown".
+STEP_TIME_NONE = -1
 #: GMG's own field: ``mWarnCode`` in its Android app, ``warningCode`` in its
 #: cloud API (which encodes low pellet as 2, not 128). Observed on hardware:
 #: byte 24 reads ``0x80`` while the low pellet sensor is tripped and returns to
@@ -57,10 +65,38 @@ OFFSET_PROBE_2_SET_TEMP = 18  # + 19 high byte
 OFFSET_WARN_STATE = 24  # 4-byte little-endian, 24..27
 OFFSET_PROBE_1_SET_TEMP = 28  # + 29 high byte
 OFFSET_POWER_STATE = 30
+#: Profile flag. GMG's name is ``grillMode``; both GMG apps treat 1 as "profile
+#: running". Observed on hardware (Jim Bowie, 2026-12-28): 1 for the whole of a
+#: profile, 0 before it and after it finished.
+OFFSET_GRILL_MODE = 31
+GRILL_MODE_PROFILE = 1
 OFFSET_FIRE_STATE = 32
 OFFSET_FIRE_STATE_PROGRESS = 33
 
-#: Shortest frame the parser can read, given the highest offset it touches (33).
+# Bytes 35..39 on legacy-track firmware. GMG's legacy Android app reads them
+# only from a frame of at least 41 bytes with API version 6 or higher. GMG's
+# Prime app reads profile id, step and a paused flag one byte earlier (35, 37,
+# 39), and the one Prime-track frame captured fits that layout, so these
+# offsets are applied only when the frame names a legacy firmware track - see
+# :data:`LEGACY_FIRMWARE_TRACKS`.
+OFFSET_GRILL_TYPE = 35
+OFFSET_PROFILE_ID = 36  # + 37 high byte
+OFFSET_PROFILE_STEP = 38  # + 39 high byte, zero-based
+#: Shortest frame whose bytes 35..39 are read, per GMG's legacy app.
+PROFILE_FIELDS_MIN_LEN = 41
+#: Lowest API version (byte 8) whose bytes 35..39 are read, per GMG's legacy app.
+PROFILE_FIELDS_MIN_API = 6
+
+#: Bytes 41..51 hold the firmware string without its ``UN`` and underscore, so
+#: ``UNJB02SUF0_2.3`` arrives as ``JB02SUF02.3``. Bytes 45..46 are its track
+#: code: GMG's legacy app reads ``SU`` as its "latest" track and ``WI`` as the
+#: alternate. Prime-track firmware puts digits there (``DB020002`` -> ``00``).
+OFFSET_FIRMWARE_TRACK = 45  # + 46
+LEGACY_FIRMWARE_TRACKS = (b"SU", b"WI")
+
+#: Shortest frame the parser can read, given the highest offset it always
+#: touches (33). The profile fields at 35..39 are read only from longer frames
+#: and are ``None`` otherwise - see :data:`PROFILE_FIELDS_MIN_LEN`.
 #:
 #: A healthy grill answers ``UR001!`` with **52** bytes. Anything shorter is a
 #: truncated or stray datagram, not data: retry it like a timeout rather than
@@ -68,12 +104,13 @@ OFFSET_FIRE_STATE_PROGRESS = 33
 #: short packet into "every entity unavailable".
 STATUS_MIN_LEN = 34
 
-#: Frame length actually observed from a healthy grill. Bytes 34..51 are
-#: received and not parsed. On both captured frames (Daniel Boone Prime and Jim
-#: Bowie) bytes 41..51 are the firmware string in ASCII. ``gmg`` 0.0.4 on PyPI
-#: labels 48 and 50 as pellet alarms, but those are hex-string positions, not
-#: byte offsets: 48 is byte 24, :data:`OFFSET_WARN_STATE`. Byte 34 is GMG's
-#: profile end mode; the rest of 34..40 has no known meaning - see README.md.
+#: Frame length actually observed from a healthy grill. Bytes 35..39 are parsed
+#: on legacy-track firmware only, and bytes 45..46 are read only to tell the
+#: track; the rest of 34..51 is received and not parsed. On every captured frame
+#: (Daniel Boone Prime and Jim Bowie) bytes 41..51 are the firmware string in
+#: ASCII. ``gmg`` 0.0.4 on PyPI labels 48 and 50 as pellet alarms, but those are
+#: hex-string positions, not byte offsets: 48 is byte 24,
+#: :data:`OFFSET_WARN_STATE`. Neither GMG app reads byte 34 - see README.md.
 STATUS_OBSERVED_LEN = 52
 
 #: First two bytes of every genuine ``UR001!`` reply (``55 52``, ASCII ``UR``).
