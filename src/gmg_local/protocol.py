@@ -104,8 +104,8 @@ def _has_legacy_profile_layout(frame: Sequence[int]) -> bool:
     """Whether bytes 35..39 can be read at GMG's legacy-app offsets.
 
     GMG's legacy app reads them from a frame of at least 41 bytes with API
-    version 6 or higher. GMG's Prime app reads the same fields one byte earlier,
-    and the one Prime-track frame captured (``DB020002_1.2``) fits its layout,
+    version 6 or higher. GMG's Prime app reads the profile id and step one byte
+    earlier, and the one Prime-track frame captured (``DB020002_1.2``) fits its layout,
     so this also requires the frame's own firmware text to name a legacy track
     (``SU`` or ``WI`` at bytes 45..46). Anything else is left unparsed rather
     than read at offsets that may be wrong.
