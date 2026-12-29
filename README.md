@@ -32,13 +32,15 @@ Requires Python 3.11+. No dependencies.
 | `model_for(firmware)` | Pure. `"Jim Bowie"` for a `JB` firmware prefix, `None` for anything unrecognized. |
 | `Grill.set_temp(f)` / `set_temp_probe(f, n)` | Targets, in Fahrenheit. |
 | `Grill.power_on()` / `power_on_cool()` / `power_off()` | Cold smoke is `power_on_cool`. |
+| `Grill.start_profile(profile_id, steps, end_mode)` / `stop_profile()` | Start and stop a cook profile. **Writes, not yet tested on a grill**; see [below](#starting-and-stopping-a-profile). |
+| `build_profile_command(...)` / `validate_profile(...)` | Pure. The bytes `start_profile` sends, and the limits it checks. |
 | `parse_status(frame)` | Pure. No sockets, no clock - testable without a grill. |
 | `poll_interval_for(state)` | 10s while cooking, 60s while off. |
 
 ## What the status frame contains
 
 A healthy grill answers `UR001!` with **52 bytes**; this library decodes through
-byte 33, plus the profile id and step at 36-39 on legacy-track firmware. Rows
+byte 33, plus the grill type, profile id and step at 35-39 on legacy-track firmware. Rows
 marked *not parsed* are documented here but not returned by `parse_status()`.
 
 Temperatures are **16-bit little-endian pairs**. Reading only the low byte wraps
@@ -58,7 +60,7 @@ anything above 255, so a 350 °F grill reports as 94 °F - `u16(94, 1) == 350`.
 | 32 | fire state | 0 Default, 1 Off, 2 Startup, 3 Running, 4 Cool Down, 5 Fail, 198 Cold Smoke |
 | 33 | **fire state progress** | see below |
 | 34 | profile end mode, by name only | not parsed; neither GMG app reads it; see below |
-| 35 | grill type | not parsed; legacy-track firmware only; see below |
+| 35 | grill type | `grillType`; legacy-track firmware only; see below |
 | 36-37 | profile id | `profileId`; 16-bit LE; legacy-track firmware only |
 | 38-39 | profile step | `profileStep`; 16-bit LE, zero-based; legacy-track firmware only |
 | 40 | **undecoded** | zero, except `0x03` on `DB020002_1.2` |
@@ -117,7 +119,7 @@ was predicted from it before that frame was taken.
 
 Both come to exactly 11 characters, the width of the field. This library does
 not return it; `Grill.firmware()` reads `UN!` and remains the supported source.
-It reads only the track code at bytes 45-46, to decide whether bytes 36-39
+It reads only the track code at bytes 45-46, to decide whether bytes 35-39
 can be parsed ([below](#bytes-20-23-31-and-35-39-cook-profiles)).
 
 `gmg` 0.0.4 defines `pelletAlarm1 = 48` and `pelletAlarm2 = 50`, though its own
@@ -138,7 +140,7 @@ reports where it is.
 |---|---|---|
 | 20-23 | `stepTimeRemaining` | seconds left on the **current step**, or `None` |
 | 31 | `grillMode`, `profileActive` | 1 while a profile runs, 0 otherwise |
-| 35 | not parsed | GMG's grill type code; the Jim Bowie reports 3 |
+| 35 | `grillType` | GMG's grill type code; the Jim Bowie reports 3 |
 | 36-37 | `profileId` | the number the app gave the profile |
 | 38-39 | `profileStep` | the current step, counting from 0 |
 
@@ -184,15 +186,68 @@ step and a paused flag one byte earlier, at 35-36, 37-38 and 39. The one
 Prime-track frame captured, `DB020002_1.2`, fits that layout: byte 35 is 0 and
 a `0x03` sits at byte 40, where the legacy app's frames have the grill type at
 35. That frame was taken at rest, so it cannot settle which layout running
-profiles use. This library therefore reads 36-39 only when the frame names a
+profiles use. This library therefore reads 35-39 only when the frame names a
 legacy firmware track: bytes 45-46, inside the firmware text, read `SU` or
 `WI`, the two tracks GMG's legacy app knows. On Prime-track firmware, digits
-sit there (`DB020002` gives `00`), and `profileId` and `profileStep` are `None`.
+sit there (`DB020002` gives `00`), and `grillType`, `profileId` and
+`profileStep` are `None`.
 Byte 31 and the countdown come before the disagreement and parse on every
 firmware.
 
 A Daniel Boone frame on `DB02SUF0_2.3` published with `gmg` 0.0.4 also has its
 `0x03` at byte 35, so byte 35 follows the firmware track, not the model.
+
+GMG's legacy app allows a 550 °F setpoint for grill types 1 and 3. This library
+reports the type but still caps every grill at 500 °F.
+
+### Starting and stopping a profile
+
+**These are writes, and they have not been tested on a grill.** The format comes
+from the code of GMG's own Android apps (legacy 2.5.5, 2.6.4 and 2.7.3; Prime
+1.3.22 and 1.4.0). The tests compare the bytes with that format; no grill has
+been sent either command. Reading status never sends them.
+
+```python
+from gmg_local import PROFILE_END_KEEP_WARM, ProfileStep
+
+grill.start_profile(
+    1,
+    [
+        ProfileStep(grill_temp=380, minutes=30),
+        ProfileStep(grill_temp=380, minutes=32),
+        ProfileStep(grill_temp=215, food_temp=193),
+    ],
+    PROFILE_END_KEEP_WARM,
+)
+grill.stop_profile()
+```
+
+That profile is the legacy app's built-in "Pulled Pork", and is sent as
+`US01030003038000000032380000100002151931!`:
+
+| part | digits | value |
+|---|---|---|
+| `US` | | command |
+| profile id | 2 | 0-99 |
+| step count | 2 | 1-6 |
+| per step: mode | 1 | 0 time, 1 food probe |
+| per step: minutes | 4 | 0-1499; `0000` on a food-probe step |
+| per step: grill °F | 3 | 150-500 |
+| per step: food target °F | 3 | 100-250 or 0; `000` on a time step |
+| end mode | 1 | 0 Turn Off, 1 Keep Warm |
+| `!` | | terminator |
+
+The limits are the ones GMG's legacy app enforces. Anything outside them raises
+`ValueError` and nothing is sent. So does a step given neither `minutes` nor
+`food_temp`. An explicit `minutes=0` time step is allowed, but what the grill
+does with one is unverified. `stop_profile()` sends `UQ!`.
+
+- **The grill must be on.** `start_profile()` polls the status first and raises
+  `GmgError` unless power state is 1 (On), as GMG's app does.
+- **A reply is not proof.** Both methods return the grill's raw reply, or `None`
+  if none came. GMG's legacy app treats `OK` or `ok` as success, but
+  no real reply has been captured.
+  Confirm with `profileActive` from a later `status()`.
 
 ### Bytes 9-15: probably stored settings (inference)
 

@@ -7,11 +7,20 @@ without a grill, without a network, and without Home Assistant.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any, Sequence
 
 from .const import (
+    CODE_PROFILE_START,
     GRILL_MODE_PROFILE,
     LEGACY_FIRMWARE_TRACKS,
+    MAX_PROFILE_FOOD_TEMP_F,
+    MAX_PROFILE_ID,
+    MAX_PROFILE_STEP_MINUTES,
+    MAX_PROFILE_STEPS,
+    MAX_TEMP_F,
+    MIN_PROFILE_FOOD_TEMP_F,
+    MIN_TEMP_F,
     OFFSET_API_VERSION,
     OFFSET_FIRE_STATE,
     OFFSET_FIRE_STATE_PROGRESS,
@@ -19,6 +28,7 @@ from .const import (
     OFFSET_GRILL_MODE,
     OFFSET_GRILL_SET_TEMP,
     OFFSET_GRILL_TEMP,
+    OFFSET_GRILL_TYPE,
     OFFSET_POWER_STATE,
     OFFSET_PROBE_1_SET_TEMP,
     OFFSET_PROBE_1_TEMP,
@@ -30,6 +40,8 @@ from .const import (
     OFFSET_WARN_STATE,
     POLL_ACTIVE,
     POLL_IDLE,
+    PROFILE_END_KEEP_WARM,
+    PROFILE_END_TURN_OFF,
     PROFILE_FIELDS_MIN_API,
     PROFILE_FIELDS_MIN_LEN,
     STATUS_MIN_LEN,
@@ -40,7 +52,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class GmgError(Exception):
-    """The grill could not be reached, or answered with something unusable."""
+    """The grill could not be reached, answered unusably, or is not ready."""
 
 
 def u16(low: int, high: int) -> int:
@@ -89,11 +101,11 @@ def status_min_len(frame: Sequence[int]) -> int:
 
 
 def _has_legacy_profile_layout(frame: Sequence[int]) -> bool:
-    """Whether bytes 36..39 can be read at GMG's legacy-app offsets.
+    """Whether bytes 35..39 can be read at GMG's legacy-app offsets.
 
     GMG's legacy app reads them from a frame of at least 41 bytes with API
-    version 6 or higher. GMG's Prime app reads the same fields one byte earlier,
-    and the one Prime-track frame captured (``DB020002_1.2``) fits its layout,
+    version 6 or higher. GMG's Prime app reads the profile id and step one byte
+    earlier, and the one Prime-track frame captured (``DB020002_1.2``) fits its layout,
     so this also requires the frame's own firmware text to name a legacy track
     (``SU`` or ``WI`` at bytes 45..46). Anything else is left unparsed rather
     than read at offsets that may be wrong.
@@ -120,12 +132,12 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
     A frame is too short below 34 bytes, or below 41 when it reports API version
     6 or higher - see :func:`status_min_len`.
 
-    Three fields can be ``None`` in a successful parse:
+    Four fields can be ``None`` in a successful parse:
 
     - ``stepTimeRemaining`` is ``None`` when bytes 20-23 read ``-1``, meaning no
       countdown (no profile, or the step's timer has not started yet).
-    - ``profileId`` and ``profileStep`` (bytes 36-39) are ``None`` unless the
-      frame reports API version 6 or higher and names a legacy firmware track
+    - ``grillType``, ``profileId`` and ``profileStep`` (bytes 35-39) are ``None``
+      unless the frame reports API version 6 or higher and names a legacy firmware track
       at bytes 45-46. Prime-track firmware lays these bytes out differently,
       and that layout is not yet confirmed.
 
@@ -182,8 +194,9 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
             frame[OFFSET_STEP_TIME_REMAINING + 3],
         )
         state["stepTimeRemaining"] = None if remaining == STEP_TIME_NONE else remaining
-        # Bytes 36-39: None unless the frame is known to use the legacy layout.
+        # Bytes 35-39: None unless the frame is known to use the legacy layout.
         legacy = _has_legacy_profile_layout(frame)
+        state["grillType"] = frame[OFFSET_GRILL_TYPE] if legacy else None
         state["profileId"] = (
             u16(frame[OFFSET_PROFILE_ID], frame[OFFSET_PROFILE_ID + 1])
             if legacy
@@ -242,6 +255,115 @@ def model_for(firmware: str) -> str | None:
     if len(firmware) < 4:
         return None
     return _MODEL_PREFIXES.get(firmware[2:4])
+
+
+@dataclass(frozen=True)
+class ProfileStep:
+    """One step of a cook profile: hold a grill temperature until something.
+
+    Without ``food_temp`` this is a time step that lasts ``minutes``. With
+    ``food_temp`` it is a food-probe step that lasts until the probe reaches
+    that temperature, and ``minutes`` must be left out or 0. Giving neither is
+    rejected by :func:`validate_profile`. Temperatures are Fahrenheit.
+
+    An explicit ``minutes=0`` time step is within GMG's limits, but what a grill
+    does with one is unverified.
+    """
+
+    grill_temp: int
+    minutes: int | None = None
+    food_temp: int | None = None
+
+
+def _check_range(name: str, value: Any, low: int, high: int) -> None:
+    """Raise ``ValueError`` unless ``value`` is a whole number in range.
+
+    Non-integers are rejected rather than rounded: these go into fixed-width
+    fields, where a float would be silently truncated.
+    """
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    if not low <= value <= high:
+        raise ValueError(f"{name} {value} outside {low}-{high}")
+
+
+def validate_profile(
+    profile_id: int,
+    steps: Sequence[ProfileStep],
+    end_mode: int,
+    *,
+    max_grill_temp: int = MAX_TEMP_F,
+) -> None:
+    """Check a cook profile against the limits GMG's legacy app enforces.
+
+    :param max_grill_temp: the highest grill temperature a step may ask for.
+    :raises ValueError: naming the first value out of bounds.
+
+    A food target of 0 is accepted because GMG's app accepts it. What a grill
+    does with one is unknown.
+    """
+    # The wire field is three digits wide; a fourth would shift every later one.
+    _check_range("max_grill_temp", max_grill_temp, MIN_TEMP_F, 999)
+    _check_range("profile id", profile_id, 0, MAX_PROFILE_ID)
+    if not 1 <= len(steps) <= MAX_PROFILE_STEPS:
+        raise ValueError(
+            f"a profile needs 1-{MAX_PROFILE_STEPS} steps, got {len(steps)}"
+        )
+    if end_mode not in (PROFILE_END_TURN_OFF, PROFILE_END_KEEP_WARM):
+        raise ValueError(
+            f"end mode must be {PROFILE_END_TURN_OFF} (Turn Off) or "
+            f"{PROFILE_END_KEEP_WARM} (Keep Warm), got {end_mode!r}"
+        )
+    for number, step in enumerate(steps, start=1):
+        where = f"step {number}"
+        _check_range(
+            f"{where} grill temperature", step.grill_temp, MIN_TEMP_F, max_grill_temp
+        )
+        if step.minutes is None and step.food_temp is None:
+            raise ValueError(f"{where} needs minutes or a food target")
+        if step.minutes is not None:
+            _check_range(f"{where} minutes", step.minutes, 0, MAX_PROFILE_STEP_MINUTES)
+        if step.food_temp is None:
+            continue
+        if step.minutes:
+            raise ValueError(f"{where} has both minutes and a food target")
+        if step.food_temp != 0:
+            _check_range(
+                f"{where} food target",
+                step.food_temp,
+                MIN_PROFILE_FOOD_TEMP_F,
+                MAX_PROFILE_FOOD_TEMP_F,
+            )
+
+
+def build_profile_command(
+    profile_id: int,
+    steps: Sequence[ProfileStep],
+    end_mode: int,
+    *,
+    max_grill_temp: int = MAX_TEMP_F,
+) -> bytes:
+    """Encode a cook profile as the ``US`` command that uploads and starts it.
+
+    The format is the one GMG's Android apps build: ``US``, a two-digit profile
+    id, a two-digit step count, then for each step its mode (0 time, 1 food
+    probe), four-digit minutes, three-digit grill temperature and three-digit
+    food target, then the end mode and ``!``. The unused field of a step is
+    zeros.
+
+    :raises ValueError: if :func:`validate_profile` rejects the profile.
+
+    .. warning::
+       UNVERIFIED against hardware - no grill has been sent this command yet.
+    """
+    validate_profile(profile_id, steps, end_mode, max_grill_temp=max_grill_temp)
+    body = "".join(
+        f"{0 if step.food_temp is None else 1:01d}{step.minutes or 0:04d}"
+        f"{step.grill_temp:03d}{step.food_temp or 0:03d}"
+        for step in steps
+    )
+    text = f"{profile_id:02d}{len(steps):02d}{body}{end_mode:01d}!"
+    return CODE_PROFILE_START + text.encode("ascii")
 
 
 def poll_interval_for(state: dict[str, Any] | None) -> int:

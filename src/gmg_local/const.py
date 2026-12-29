@@ -25,6 +25,14 @@ CODE_POWER_ON = b"UK001!"
 CODE_POWER_ON_COLD_SMOKE = b"UK002!"
 CODE_POWER_OFF = b"UK004!"
 
+#: Cook profile writes, read from GMG's own Android apps (legacy 2.5.5, 2.6.4
+#: and 2.7.3; Prime 1.3.22 and 1.4.0).
+#:
+#: .. warning::
+#:    UNVERIFIED against hardware - neither command has been sent to a grill.
+CODE_PROFILE_START = b"US"  # prefix; see protocol.build_profile_command
+CODE_PROFILE_STOP = b"UQ!"
+
 # --- temperature bounds ---------------------------------------------------
 
 MIN_TEMP_F = 150
@@ -41,6 +49,18 @@ MAX_TEMP_F_PROBE = 257
 #:    UNVERIFIED against hardware - whether the grill treats 0 as "clear" or
 #:    simply ignores it has not been tested.
 PROBE_TARGET_CLEAR = 0
+
+# --- cook profile bounds, as GMG's legacy app validates them ---------------
+
+MAX_PROFILE_ID = 99
+MAX_PROFILE_STEPS = 6
+MAX_PROFILE_STEP_MINUTES = 1499
+MIN_PROFILE_FOOD_TEMP_F = 100
+MAX_PROFILE_FOOD_TEMP_F = 250
+
+#: What the grill does when a profile's last step completes.
+PROFILE_END_TURN_OFF = 0
+PROFILE_END_KEEP_WARM = 1
 
 # --- status frame layout --------------------------------------------------
 
@@ -73,12 +93,16 @@ GRILL_MODE_PROFILE = 1
 OFFSET_FIRE_STATE = 32
 OFFSET_FIRE_STATE_PROGRESS = 33
 
-# Bytes 35..39 on legacy-track firmware; 35 is GMG's grill type code, not
-# parsed. GMG's legacy Android app reads them only from a frame of at least 41
-# bytes with API version 6 or higher. GMG's Prime app reads profile id, step and
-# a paused flag one byte earlier (35, 37, 39), and the one Prime-track frame
-# captured fits that layout, so these offsets are applied only when the frame
-# names a legacy firmware track - see :data:`LEGACY_FIRMWARE_TRACKS`.
+# Bytes 35..39 on legacy-track firmware. GMG's legacy Android app reads them
+# only from a frame of at least 41 bytes with API version 6 or higher. GMG's
+# Prime app reads profile id, step and a paused flag one byte earlier (35, 37,
+# 39), and the one Prime-track frame captured fits that layout, so these offsets
+# are applied only when the frame names a legacy firmware track - see
+# :data:`LEGACY_FIRMWARE_TRACKS`.
+
+#: GMG's grill type code. The Jim Bowie reports 3. GMG's legacy app allows a
+#: 550 F setpoint for types 1 and 3; this library does not act on it.
+OFFSET_GRILL_TYPE = 35
 OFFSET_PROFILE_ID = 36  # + 37 high byte
 OFFSET_PROFILE_STEP = 38  # + 39 high byte, zero-based
 #: Shortest usable frame at API version 6 or higher: GMG's legacy app requires
@@ -104,7 +128,7 @@ LEGACY_FIRMWARE_TRACKS = (b"SU", b"WI")
 #: short packet into "every entity unavailable".
 STATUS_MIN_LEN = 34
 
-#: Frame length actually observed from a healthy grill. Bytes 36..39 are parsed
+#: Frame length actually observed from a healthy grill. Bytes 35..39 are parsed
 #: on legacy-track firmware only, and bytes 45..46 are read only to tell the
 #: track; the rest of 34..51 is received and not parsed. On every captured frame
 #: (Daniel Boone Prime and Jim Bowie) bytes 41..51 are the firmware string in
@@ -123,10 +147,13 @@ STATUS_HEADER = b"UR"
 
 # --- enumerations ---------------------------------------------------------
 
+#: Byte 30 while the grill is lit.
+POWER_STATE_ON = 1
+
 #: Byte 30. Values confirmed against hardware.
 POWER_STATE = {
     0: "Off",
-    1: "On",
+    POWER_STATE_ON: "On",
     2: "Fan",
     3: "Cold Smoke",
 }

@@ -75,14 +75,17 @@ Home Assistant. Don't put I/O in it.
   **verbatim** rather than stripped on a guess. If the echo question is ever
   settled, `parse_firmware` is the one place to change.
 - **Bytes 34-51 arrive and are mostly discarded.** A healthy grill answers with ~52 bytes and
-  this decodes through 33, plus profile id and step at 36-39 on legacy-track
+  this decodes through 33, plus grill type, profile id and step at 35-39 on legacy-track
   firmware only (gated on API >= 6 and `SU`/`WI` at bytes 45-46); GMG's Prime app reads
-  those fields one byte earlier. On both captured frames (Daniel Boone Prime and Jim Bowie), 41-51
+  the profile id and step one byte earlier. On both captured frames (Daniel Boone Prime and Jim Bowie), 41-51
   are the firmware string in ASCII: the `UN!` reply minus `UN` and the underscore.
   `gmg` 0.0.4's `pelletAlarm1 = 48` and `pelletAlarm2 = 50` are hex-string positions, not
   byte offsets; position 48 is byte 24, the warn field. A lone `0x03` sits at byte 35 on
   `SUF0_2.3` firmware and at byte 40 on `DB020002_1.2`, so its position follows firmware,
   not model; at 35 it is GMG's grill type code, at 40 its meaning is unknown.
+- **`start_profile` (`US...!`) and `stop_profile` (`UQ!`) are writes that no grill has been
+  sent yet.** The format comes from GMG's own Android apps; the real reply bytes are
+  unknown. Tests use fakes only.
 - **PyPI blocks confusably-similar names.** `pygmg` was rejected because `Py-GMG` exists.
   The rule strips `.`, `_`, `-`, maps `l`/`i` → `1` and `o` → `0`, then lowercases. A
   404 from the JSON API does **not** mean a name is free - it 404s for projects with no

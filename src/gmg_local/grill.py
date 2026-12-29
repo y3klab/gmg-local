@@ -6,25 +6,35 @@ import ipaddress
 import logging
 import socket
 import threading
-from typing import Any
+from typing import Any, Sequence
 
 from .const import (
     CODE_FIRMWARE,
     CODE_POWER_OFF,
     CODE_POWER_ON,
     CODE_POWER_ON_COLD_SMOKE,
+    CODE_PROFILE_STOP,
     CODE_SERIAL,
     CODE_STATUS,
     MAX_TEMP_F,
     MAX_TEMP_F_PROBE,
     MIN_TEMP_F,
     MIN_TEMP_F_PROBE,
+    POWER_STATE,
+    POWER_STATE_ON,
     PROBE_TARGET_CLEAR,
     STATUS_HEADER,
     STATUS_MIN_LEN,
     UDP_PORT,
 )
-from .protocol import GmgError, parse_firmware, parse_status, status_min_len
+from .protocol import (
+    GmgError,
+    ProfileStep,
+    build_profile_command,
+    parse_firmware,
+    parse_status,
+    status_min_len,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -223,6 +233,45 @@ class Grill:
     def power_off(self) -> bytes | None:
         """Power off the grill. It runs its own cool-down afterwards."""
         return self.send(CODE_POWER_OFF)
+
+    def start_profile(
+        self, profile_id: int, steps: Sequence[ProfileStep], end_mode: int
+    ) -> bytes | None:
+        """Upload a cook profile and start it. The grill must already be lit.
+
+        Polls :meth:`status` first and sends nothing unless power state is On,
+        as GMG's app refuses with "You must start the grill first". A fresh poll
+        is used because :attr:`state` may be hours old.
+
+        :param end_mode: ``PROFILE_END_TURN_OFF`` or ``PROFILE_END_KEEP_WARM``.
+        :returns: the raw reply, or ``None`` if none came. Neither says whether
+            the profile started: check ``profileActive`` in a later status.
+        :raises ValueError: if the profile is out of bounds; nothing is sent.
+        :raises GmgError: if the grill is not lit, or its status cannot be read.
+
+        .. warning::
+           UNVERIFIED against hardware - no grill has been sent this command yet.
+        """
+        command = build_profile_command(profile_id, steps, end_mode)
+        power = self.status()["powerState"]
+        if power != POWER_STATE_ON:
+            raise GmgError(
+                f"grill at {self._ip} must be on before a profile can start "
+                f"(power state is {POWER_STATE.get(power, power)})"
+            )
+        return self.send(command)
+
+    def stop_profile(self) -> bytes | None:
+        """Stop the running cook profile.
+
+        Returns the raw reply, or ``None`` if none came. As with
+        :meth:`start_profile`, neither says whether it worked.
+
+        .. warning::
+           UNVERIFIED against hardware - no grill has been sent this command yet,
+           and whether the grill stays lit afterwards is unknown.
+        """
+        return self.send(CODE_PROFILE_STOP)
 
     # --- transport --------------------------------------------------------
 
