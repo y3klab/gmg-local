@@ -245,8 +245,7 @@ class Grill:
 
         :param end_mode: ``PROFILE_END_TURN_OFF`` or ``PROFILE_END_KEEP_WARM``.
         :returns: the raw reply, or ``None`` if none came. Neither says whether
-            the profile started: check ``profileActive`` in a later status. See
-            :func:`~gmg_local.protocol.reply_looks_ok` for reading the reply.
+            the profile started: check ``profileActive`` in a later status.
         :raises ValueError: if the profile is out of bounds; nothing is sent.
         :raises GmgError: if the grill is not lit, or its status cannot be read.
 

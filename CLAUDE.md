@@ -84,8 +84,8 @@ Home Assistant. Don't put I/O in it.
   `SUF0_2.3` firmware and at byte 40 on `DB020002_1.2`, so its position follows firmware,
   not model; at 35 it is GMG's grill type code, at 40 its meaning is unknown.
 - **`start_profile` (`US...!`) and `stop_profile` (`UQ!`) are writes that no grill has been
-  sent yet.** The format comes from GMG's own Android apps, and so does `OK`/`ok` meaning
-  success; the real reply bytes are unknown. Tests use fakes only.
+  sent yet.** The format comes from GMG's own Android apps; the real reply bytes are
+  unknown. Tests use fakes only.
 - **PyPI blocks confusably-similar names.** `pygmg` was rejected because `Py-GMG` exists.
   The rule strips `.`, `_`, `-`, maps `l`/`i` → `1` and `o` → `0`, then lowercases. A
   404 from the JSON API does **not** mean a name is free - it 404s for projects with no

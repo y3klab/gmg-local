@@ -16,7 +16,6 @@ from gmg_local import (
     Grill,
     ProfileStep,
     build_profile_command,
-    reply_looks_ok,
     validate_profile,
 )
 from gmg_local.const import CODE_STATUS
@@ -46,7 +45,10 @@ def test_pulled_pork_matches_gmgs_app_exactly():
 @pytest.mark.parametrize(
     "args,expected",
     [
-        ((0, [ProfileStep(150)], PROFILE_END_TURN_OFF), b"US0001000001500000!"),
+        (
+            (0, [ProfileStep(150, minutes=0)], PROFILE_END_TURN_OFF),
+            b"US0001000001500000!",
+        ),
         (
             (99, [ProfileStep(500, minutes=1499)] * 6, PROFILE_END_KEEP_WARM),
             b"US9906" + b"01499500000" * 6 + b"1!",
@@ -97,24 +99,24 @@ def test_out_of_bounds_profiles_raise(profile_id, steps, end_mode):
         build_profile_command(profile_id, steps, end_mode)
 
 
+@pytest.mark.parametrize("steps", [[ProfileStep(225)], [STEP, ProfileStep(225)]])
+def test_a_step_needs_minutes_or_a_food_target(steps):
+    with pytest.raises(ValueError, match="needs minutes or a food target"):
+        validate_profile(1, steps, PROFILE_END_TURN_OFF)
+    with pytest.raises(ValueError, match="needs minutes or a food target"):
+        build_profile_command(1, steps, PROFILE_END_TURN_OFF)
+
+
 def test_the_grill_ceiling_is_a_parameter():
     args = (1, [ProfileStep(550, minutes=5)], PROFILE_END_TURN_OFF)
     assert build_profile_command(*args, max_grill_temp=550) == b"US0101000055500000!"
     with pytest.raises(ValueError):
-        build_profile_command(1, [ProfileStep(551)], 0, max_grill_temp=550)
+        build_profile_command(1, [ProfileStep(551, minutes=5)], 0, max_grill_temp=550)
 
 
 def test_the_ceiling_cannot_exceed_the_field_width():
     with pytest.raises(ValueError):
-        build_profile_command(1, [ProfileStep(1000)], 0, max_grill_temp=1000)
-
-
-@pytest.mark.parametrize(
-    "reply,expected",
-    [(b"OK", True), (b"ok", True), (b"ERR", False), (b"", False), (None, False)],
-)
-def test_reply_looks_ok(reply, expected):
-    assert reply_looks_ok(reply) is expected
+        build_profile_command(1, [STEP], 0, max_grill_temp=1000)
 
 
 # --- the Grill methods ----------------------------------------------------

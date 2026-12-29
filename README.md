@@ -34,7 +34,6 @@ Requires Python 3.11+. No dependencies.
 | `Grill.power_on()` / `power_on_cool()` / `power_off()` | Cold smoke is `power_on_cool`. |
 | `Grill.start_profile(profile_id, steps, end_mode)` / `stop_profile()` | Start and stop a cook profile. **Writes, not yet tested on a grill**; see [below](#starting-and-stopping-a-profile). |
 | `build_profile_command(...)` / `validate_profile(...)` | Pure. The bytes `start_profile` sends, and the limits it checks. |
-| `reply_looks_ok(reply)` | Pure. Whether a reply to a profile command is `OK` or `ok`; unverified. |
 | `parse_status(frame)` | Pure. No sockets, no clock - testable without a grill. |
 | `poll_interval_for(state)` | 10s while cooking, 60s while off. |
 
@@ -239,13 +238,15 @@ That profile is the legacy app's built-in "Pulled Pork", and is sent as
 | `!` | | terminator |
 
 The limits are the ones GMG's legacy app enforces. Anything outside them raises
-`ValueError` and nothing is sent. `stop_profile()` sends `UQ!`.
+`ValueError` and nothing is sent. So does a step given neither `minutes` nor
+`food_temp`. An explicit `minutes=0` time step is allowed, but what the grill
+does with one is unverified. `stop_profile()` sends `UQ!`.
 
 - **The grill must be on.** `start_profile()` polls the status first and raises
   `GmgError` unless power state is 1 (On), as GMG's app does.
 - **A reply is not proof.** Both methods return the grill's raw reply, or `None`
-  if none came. GMG's legacy app treats `OK` or `ok` as success, and
-  `reply_looks_ok()` checks for that, but no real reply has been captured.
+  if none came. GMG's legacy app treats `OK` or `ok` as success, but
+  no real reply has been captured.
   Confirm with `profileActive` from a later `status()`.
 
 ### Bytes 9-15: probably stored settings (inference)

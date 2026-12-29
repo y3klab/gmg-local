@@ -263,11 +263,15 @@ class ProfileStep:
 
     Without ``food_temp`` this is a time step that lasts ``minutes``. With
     ``food_temp`` it is a food-probe step that lasts until the probe reaches
-    that temperature, and ``minutes`` must stay 0. Temperatures are Fahrenheit.
+    that temperature, and ``minutes`` must be left out or 0. Giving neither is
+    rejected by :func:`validate_profile`. Temperatures are Fahrenheit.
+
+    An explicit ``minutes=0`` time step is within GMG's limits, but what a grill
+    does with one is unverified.
     """
 
     grill_temp: int
-    minutes: int = 0
+    minutes: int | None = None
     food_temp: int | None = None
 
 
@@ -315,7 +319,10 @@ def validate_profile(
         _check_range(
             f"{where} grill temperature", step.grill_temp, MIN_TEMP_F, max_grill_temp
         )
-        _check_range(f"{where} minutes", step.minutes, 0, MAX_PROFILE_STEP_MINUTES)
+        if step.minutes is None and step.food_temp is None:
+            raise ValueError(f"{where} needs minutes or a food target")
+        if step.minutes is not None:
+            _check_range(f"{where} minutes", step.minutes, 0, MAX_PROFILE_STEP_MINUTES)
         if step.food_temp is None:
             continue
         if step.minutes:
@@ -351,24 +358,12 @@ def build_profile_command(
     """
     validate_profile(profile_id, steps, end_mode, max_grill_temp=max_grill_temp)
     body = "".join(
-        f"{0 if step.food_temp is None else 1:01d}{step.minutes:04d}"
+        f"{0 if step.food_temp is None else 1:01d}{step.minutes or 0:04d}"
         f"{step.grill_temp:03d}{step.food_temp or 0:03d}"
         for step in steps
     )
     text = f"{profile_id:02d}{len(steps):02d}{body}{end_mode:01d}!"
     return CODE_PROFILE_START + text.encode("ascii")
-
-
-def reply_looks_ok(reply: bytes | None) -> bool:
-    """Whether a reply to a profile command is ``OK`` or ``ok``.
-
-    .. warning::
-       UNVERIFIED against hardware. GMG's legacy app treats these replies as
-       success, but no grill's actual reply has been captured, so ``False`` does
-       not prove failure and ``True`` does not prove the profile is running.
-       Confirm with ``profileActive`` from a later status poll.
-    """
-    return reply in (b"OK", b"ok")
 
 
 def poll_interval_for(state: dict[str, Any] | None) -> int:
