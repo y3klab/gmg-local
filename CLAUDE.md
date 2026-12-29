@@ -64,8 +64,9 @@ Home Assistant. Don't put I/O in it.
   behavior, **not** that the offsets are right. Four genuine frames have been captured
   (three from the Daniel Boone Prime, `UNDB020002_1.2`: 2026-10-18 plus a low pellet
   tripped/clear pair from a separate session; one from the Jim Bowie, `UNJB02SUF0_2.3`,
-  2026-10-25; all grill off) and are recorded in the README; the fixtures are not yet
-  built from them.
+  2026-10-25; all grill off) and are recorded in the README. The exception is
+  `tests/test_captured_frames.py`, which holds genuine frames byte for byte: those
+  captures plus a Jim Bowie profile test cook (2026-12-28).
 - **Firmware comes from `UN!`, not from status bytes 9-15.** Upstream
   (brandenco) labels status bytes 9-15 `FirmwareDetails`; on real hardware
   (Jim Bowie, 2026-07-30) those bytes are binary (`0c 14 32 16 19 15 19`), not
@@ -73,13 +74,15 @@ Home Assistant. Don't put I/O in it.
   bytes and may be an echo - but `UL!` does not echo, so it is surfaced
   **verbatim** rather than stripped on a guess. If the echo question is ever
   settled, `parse_firmware` is the one place to change.
-- **Bytes 34-51 arrive and are discarded.** A healthy grill answers with ~52 bytes and this
-  decodes through 33. On both captured frames (Daniel Boone Prime and Jim Bowie), 41-51
+- **Bytes 34-51 arrive and are mostly discarded.** A healthy grill answers with ~52 bytes and
+  this decodes through 33, plus profile id and step at 36-39 on legacy-track
+  firmware only (gated on API >= 6 and `SU`/`WI` at bytes 45-46); GMG's Prime app reads
+  those fields one byte earlier. On both captured frames (Daniel Boone Prime and Jim Bowie), 41-51
   are the firmware string in ASCII: the `UN!` reply minus `UN` and the underscore.
   `gmg` 0.0.4's `pelletAlarm1 = 48` and `pelletAlarm2 = 50` are hex-string positions, not
   byte offsets; position 48 is byte 24, the warn field. A lone `0x03` sits at byte 35 on
   `SUF0_2.3` firmware and at byte 40 on `DB020002_1.2`, so its position follows firmware,
-  not model; it has no known meaning.
+  not model; at 35 it is GMG's grill type code, at 40 its meaning is unknown.
 - **PyPI blocks confusably-similar names.** `pygmg` was rejected because `Py-GMG` exists.
   The rule strips `.`, `_`, `-`, maps `l`/`i` → `1` and `o` → `0`, then lowercases. A
   404 from the JSON API does **not** mean a name is free - it 404s for projects with no

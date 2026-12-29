@@ -24,7 +24,7 @@ from .const import (
     STATUS_MIN_LEN,
     UDP_PORT,
 )
-from .protocol import GmgError, parse_firmware, parse_status
+from .protocol import GmgError, parse_firmware, parse_status, status_min_len
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -52,6 +52,9 @@ class Grill:
         self._serial_number = serial_number
         self._firmware = ""
         self.state: dict[str, Any] = {}
+        #: The raw bytes of the last status reply accepted by :meth:`status`,
+        #: kept so a consumer can show it for diagnosis. ``None`` until then.
+        self.last_frame: bytes | None = None
 
         # The grill serves ONE client at a time, so serialize our own traffic:
         # a status poll landing on top of a set_temp loses one of the two.
@@ -93,17 +96,19 @@ class Grill:
             if candidate is None:
                 silent += 1
                 continue
-            if len(candidate) < STATUS_MIN_LEN:
+            has_header = candidate.startswith(STATUS_HEADER)
+            needed = status_min_len(candidate) if has_header else STATUS_MIN_LEN
+            if len(candidate) < needed:
                 short.append(len(candidate))
                 _LOGGER.debug(
                     "Short status packet from %s: %d bytes (need >= %d) - retrying: %s",
                     self._ip,
                     len(candidate),
-                    STATUS_MIN_LEN,
+                    needed,
                     candidate.hex(" "),
                 )
                 continue
-            if candidate[: len(STATUS_HEADER)] != STATUS_HEADER:
+            if not has_header:
                 bad_header.append(len(candidate))
                 _LOGGER.debug(
                     "Status packet from %s has the wrong header: %d bytes, "
@@ -124,6 +129,7 @@ class Grill:
                 f"{len(bad_header)} bad header: {bad_header})"
             )
 
+        self.last_frame = bytes(raw)
         self.state = parse_status(list(raw))
         return self.state
 

@@ -59,6 +59,31 @@ def test_status_parses_a_good_frame(fake_socket, frame):
     assert state["fireStatePercentage"] == 100
 
 
+def test_status_keeps_the_last_raw_frame(fake_socket, frame):
+    """The accepted reply, byte for byte, so a consumer can show it for diagnosis."""
+    good = frame(grill_temp=350)
+    fake_socket(lambda msg: good)
+    g = _grill()
+    assert g.last_frame is None
+    g.status()
+    assert g.last_frame == good
+
+
+def test_last_frame_ignores_rejected_replies(fake_socket, frame):
+    """A short reply is retried, not kept: last_frame is what was parsed."""
+    good = frame()
+    calls = {"n": 0}
+
+    def replies(msg):
+        calls["n"] += 1
+        return bytes(10) if calls["n"] == 1 else good
+
+    fake_socket(replies)
+    g = _grill()
+    g.status()
+    assert g.last_frame == good
+
+
 def test_status_retries_through_silence_then_succeeds(fake_socket, frame):
     """Two timeouts then a good frame must still return a reading."""
     calls = {"n": 0}

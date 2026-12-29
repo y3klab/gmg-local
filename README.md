@@ -27,6 +27,7 @@ Requires Python 3.11+. No dependencies.
 |---|---|
 | `discover(timeout=1, ip_bind_address="0.0.0.0", target=None)` | Broadcast for grills. Pass `target` to unicast across VLANs, where broadcast dies at the L2 edge. |
 | `Grill.status(retries=5)` | One poll, decoded. Retries on silence **and** on junk. |
+| `Grill.last_frame` | The raw bytes of the last reply `status()` accepted, for diagnosis. `None` before the first poll. |
 | `Grill.firmware(retries=5)` | The firmware string (`UN!`), verbatim - e.g. `UNJB02SUF0_2.3`. Same retry contract as `status()`. |
 | `model_for(firmware)` | Pure. `"Jim Bowie"` for a `JB` firmware prefix, `None` for anything unrecognized. |
 | `Grill.set_temp(f)` / `set_temp_probe(f, n)` | Targets, in Fahrenheit. |
@@ -37,8 +38,8 @@ Requires Python 3.11+. No dependencies.
 ## What the status frame contains
 
 A healthy grill answers `UR001!` with **52 bytes**; this library decodes through
-byte 33. Rows marked *not parsed* are documented here but not returned by
-`parse_status()`.
+byte 33, plus the profile id and step at 36-39 on legacy-track firmware. Rows
+marked *not parsed* are documented here but not returned by `parse_status()`.
 
 Temperatures are **16-bit little-endian pairs**. Reading only the low byte wraps
 anything above 255, so a 350 °F grill reports as 94 °F - `u16(94, 1) == 350`.
@@ -49,16 +50,18 @@ anything above 255, so a 350 °F grill reports as 94 °F - `u16(94, 1) == 350`.
 | 8 | API version | |
 | 9-15 | stored settings, *inferred* | not parsed; binary, not firmware text; see below |
 | 16, 18 | probe 2 temp and setpoint | |
-| 20-23 | profile time remaining | not parsed; GMG's `profileRemainingTime`; see below |
+| 20-23 | step time remaining | `stepTimeRemaining`; signed 32-bit LE seconds, `None` for -1; see below |
 | 24-27 | warn state | 32-bit LE; GMG's `warningCode`; byte 24 `0x80` is **low pellet**, see below |
 | 28 | probe 1 setpoint | |
 | 30 | power state | 0 Off, 1 On, 2 Fan, 3 Cold Smoke |
-| 31 | grill mode | not parsed; GMG's `grillMode`; see below |
+| 31 | profile flag | `grillMode` raw, `profileActive` is `grillMode == 1`; see below |
 | 32 | fire state | 0 Default, 1 Off, 2 Startup, 3 Running, 4 Cool Down, 5 Fail, 198 Cold Smoke |
 | 33 | **fire state progress** | see below |
-| 34 | profile end mode | not parsed; GMG's `profileEndMode`; see below |
-| 35 | **undecoded** | `0x03` on `SUF0_2.3` firmware, zero on `DB020002_1.2` |
-| 36-40 | **undecoded** | zero, except byte 40 is `0x03` on `DB020002_1.2` |
+| 34 | profile end mode, by name only | not parsed; neither GMG app reads it; see below |
+| 35 | grill type | not parsed; legacy-track firmware only; see below |
+| 36-37 | profile id | `profileId`; 16-bit LE; legacy-track firmware only |
+| 38-39 | profile step | `profileStep`; 16-bit LE, zero-based; legacy-track firmware only |
+| 40 | **undecoded** | zero, except `0x03` on `DB020002_1.2` |
 | 41-51 | **firmware text** | ASCII; not parsed; see below |
 
 ### Byte 24: low pellet
@@ -104,7 +107,7 @@ public implementations disagree on their values. This library returns
 ### Bytes 41-51: firmware text
 
 Bytes 41-51 hold the grill's `UN!` reply in ASCII, without the leading `UN` and
-without the underscore. All four captured frames follow the rule; the Jim Bowie's
+without the underscore. Every captured frame follows the rule; the Jim Bowie's
 was predicted from it before that frame was taken.
 
 | grill | `UN!` reply | bytes 41-51 |
@@ -113,7 +116,9 @@ was predicted from it before that frame was taken.
 | Jim Bowie | `UNJB02SUF0_2.3` | `JB02SUF02.3` |
 
 Both come to exactly 11 characters, the width of the field. This library does
-not parse it; `Grill.firmware()` reads `UN!` and remains the supported source.
+not return it; `Grill.firmware()` reads `UN!` and remains the supported source.
+It reads only the track code at bytes 45-46, to decide whether bytes 36-39
+can be parsed ([below](#bytes-20-23-31-and-35-39-cook-profiles)).
 
 `gmg` 0.0.4 defines `pelletAlarm1 = 48` and `pelletAlarm2 = 50`, though its own
 code never reads them. Those numbers are character positions in a hex string,
@@ -122,35 +127,72 @@ as hex. Hex position 48 is byte 24: the labels point at the warn field, where
 low pellet does live. Read as byte offsets into a 52-byte frame, as this
 table's offsets are, 48 and 50 fall inside the firmware string instead.
 
-### Bytes 34-40: the wandering `0x03`
+### Bytes 20-23, 31 and 35-39: cook profiles
 
-Between the fire state and the firmware text, one byte reads `0x03`. It sits at
-byte 35 on `SUF0_2.3` firmware - the Jim Bowie below, and a Daniel Boone frame
-on `DB02SUF0_2.3` published with `gmg` 0.0.4 - and at byte 40 on the Daniel
-Boone Prime's older `DB020002_1.2`. Its position follows firmware, not model.
-Byte 35 is seen on more than one grill. The byte-40 evidence all comes from one
-contributor's grill: the matched tripped and clear pair
-[below](#captured-frames), from one session, reconfirms `0x03` at byte 40 on
-`UNDB020002_1.2` on the same device as the earlier frame, and adds nothing on
-firmware versus model. What it means is unknown. The rest of 34-40 reads zero
-on every 52-byte frame seen.
+A profile is GMG's programmed multi-step cook: each step sets the grill
+temperature and holds it for a time or until a food probe reaches a target.
+The grill runs the profile itself once an app uploads it. The status frame
+reports where it is.
 
-### Bytes 20-23, 31 and 34: profile fields
-
-GMG's Android app and cloud API name these. A profile is GMG's programmed
-multi-step cook.
-
-| offset | app | cloud |
+| offset | key | meaning |
 |---|---|---|
-| 20-23 | `mCurveRemainTime` (handed to a countdown) | `profileRemainingTime` |
-| 31 | `mGrillMode` | `grillMode` |
-| 34 | `mProfileEnd` | `profileEndMode` |
+| 20-23 | `stepTimeRemaining` | seconds left on the **current step**, or `None` |
+| 31 | `grillMode`, `profileActive` | 1 while a profile runs, 0 otherwise |
+| 35 | not parsed | GMG's grill type code; the Jim Bowie reports 3 |
+| 36-37 | `profileId` | the number the app gave the profile |
+| 38-39 | `profileStep` | the current step, counting from 0 |
 
-Every capture so far, here and in other implementations, reads `ff ff ff ff`
-at 20-23, and none was taken with a profile running, so a live countdown has
-never been seen on the wire and its encoding is unknown. Bytes 31 and 34 read
-zero in all four captures below. The names are GMG's; what values they take is not
-yet observed.
+**Where this comes from.** The names and offsets come from GMG's own Android
+apps, read from their code. The legacy app shows 20-23 as a countdown on the
+current step only, so it is the step's time, not the whole profile's. Both apps
+treat byte 31 equal to 1 as "profile running". The legacy app reads 35-39 only
+from a frame of at least 41 bytes with API version 6 or higher. A shorter reply
+reporting API 6 or higher is treated as truncated: `status()` retries it and
+`parse_status()` raises. Older firmware keeps the 34-byte minimum.
+
+**Seen live.** A three-step test cook on the maintainer's Jim Bowie
+(`UNJB02SUF0_2.3`, API 6, 2026-12-28) confirmed every field: 5 minutes each at
+180, 200 and 180 °F, started from GMG's legacy app, ending with Turn Off. Only
+`UR001!` was sent from here, about every 90 seconds. The frames are the test
+data in `tests/test_captured_frames.py`.
+
+- Byte 31 read 1 from the start of the profile to its end, and 0 before and
+  after.
+- The profile id read 6 throughout, and the step read 0, 1, then 2. Both
+  returned to 0 when the profile ended.
+- The grill stepped its own setpoint, 180, 200, 180, with no further commands.
+- **The countdown waits for the grill to reach the step's temperature.** Bytes
+  20-23 read `ff ff ff ff` (-1) at the start of each step. Each step's timer
+  started at 300 seconds once the grill came near its setpoint, and counted
+  down from there; between steps it was -1 again.
+- At the end, byte 31 went to 0, the id and step went to 0, the countdown went
+  to -1, and power state went from 1 (On) to 2 (Fan), which is Turn Off.
+
+**There is no "finished" byte.** A finished profile shows as `profileActive`
+going from `True` to `False`. GMG's legacy app infers it the same way. Byte 34
+is named `mProfileEnd` in the app and `profileEndMode` in GMG's cloud API, but
+neither app reads it, and it stayed 0 through the whole cook.
+
+**Not in the frame:** the number of steps and the profile's name. Only the app
+that uploaded the profile knows them.
+
+**Not yet seen:** a food-probe step (GMG's app shows no countdown for one), a
+profile stopped early, and pausing, which only GMG's Prime app offers.
+
+**Prime-track firmware is not parsed.** GMG's Prime app reads the profile id,
+step and a paused flag one byte earlier, at 35-36, 37-38 and 39. The one
+Prime-track frame captured, `DB020002_1.2`, fits that layout: byte 35 is 0 and
+a `0x03` sits at byte 40, where the legacy app's frames have the grill type at
+35. That frame was taken at rest, so it cannot settle which layout running
+profiles use. This library therefore reads 36-39 only when the frame names a
+legacy firmware track: bytes 45-46, inside the firmware text, read `SU` or
+`WI`, the two tracks GMG's legacy app knows. On Prime-track firmware, digits
+sit there (`DB020002` gives `00`), and `profileId` and `profileStep` are `None`.
+Byte 31 and the countdown come before the disagreement and parse on every
+firmware.
+
+A Daniel Boone frame on `DB02SUF0_2.3` published with `gmg` 0.0.4 also has its
+`0x03` at byte 35, so byte 35 follows the firmware track, not the model.
 
 ### Bytes 9-15: probably stored settings (inference)
 
@@ -171,9 +213,10 @@ and watched these bytes move.
 
 ### Captured frames
 
-The four genuine full frames this project has, from two grills. Read at the
-documented offsets, every decoded field lands on a plausible value for a grill
-that is switched off.
+Four genuine full frames from two grills, all taken with the grill off. Read at
+the documented offsets, every decoded field lands on a plausible value for a
+grill that is switched off. The frames from the 2026-12-28 test cook are in
+`tests/test_captured_frames.py`.
 
 #### Daniel Boone Prime
 
@@ -285,8 +328,9 @@ documented offsets - not captured frames. They prove the parser is self-consiste
 with observed behavior, not that the offsets are correct. Offsets are
 corroborated across four independent implementations.
 
-Four genuine 52-byte captures now exist ([above](#captured-frames)); the
-fixtures are not yet built from them.
+`tests/test_captured_frames.py` is the exception: it holds genuine frames byte
+for byte, from the 2026-12-28 test cook and from the captures
+[above](#captured-frames).
 
 ## Credits
 

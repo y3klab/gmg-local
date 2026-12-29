@@ -10,9 +10,13 @@ import logging
 from typing import Any, Sequence
 
 from .const import (
+    GRILL_MODE_PROFILE,
+    LEGACY_FIRMWARE_TRACKS,
     OFFSET_API_VERSION,
     OFFSET_FIRE_STATE,
     OFFSET_FIRE_STATE_PROGRESS,
+    OFFSET_FIRMWARE_TRACK,
+    OFFSET_GRILL_MODE,
     OFFSET_GRILL_SET_TEMP,
     OFFSET_GRILL_TEMP,
     OFFSET_POWER_STATE,
@@ -20,9 +24,16 @@ from .const import (
     OFFSET_PROBE_1_TEMP,
     OFFSET_PROBE_2_SET_TEMP,
     OFFSET_PROBE_2_TEMP,
+    OFFSET_PROFILE_ID,
+    OFFSET_PROFILE_STEP,
+    OFFSET_STEP_TIME_REMAINING,
     OFFSET_WARN_STATE,
     POLL_ACTIVE,
     POLL_IDLE,
+    PROFILE_FIELDS_MIN_API,
+    PROFILE_FIELDS_MIN_LEN,
+    STATUS_MIN_LEN,
+    STEP_TIME_NONE,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +64,48 @@ def u32(b0: int, b1: int, b2: int, b3: int) -> int:
     )
 
 
+def s32(b0: int, b1: int, b2: int, b3: int) -> int:
+    """Combine a little-endian 32-bit quad as a signed (two's complement) value.
+
+    Used by the step time remaining (20..23), where ``ff ff ff ff`` is ``-1``.
+    """
+    value = u32(b0, b1, b2, b3)
+    return value - (1 << 32) if value & 0x80000000 else value
+
+
+def status_min_len(frame: Sequence[int]) -> int:
+    """The fewest bytes this status frame must have to be parsed.
+
+    Firmware reporting API version 6 or higher (byte 8) must reach the length
+    GMG's legacy app requires before reading bytes 35..39. Older firmware
+    genuinely sends shorter frames and needs only the bytes always parsed.
+    """
+    if (
+        len(frame) > OFFSET_API_VERSION
+        and frame[OFFSET_API_VERSION] >= PROFILE_FIELDS_MIN_API
+    ):
+        return PROFILE_FIELDS_MIN_LEN
+    return STATUS_MIN_LEN
+
+
+def _has_legacy_profile_layout(frame: Sequence[int]) -> bool:
+    """Whether bytes 36..39 can be read at GMG's legacy-app offsets.
+
+    GMG's legacy app reads them from a frame of at least 41 bytes with API
+    version 6 or higher. GMG's Prime app reads the same fields one byte earlier,
+    and the one Prime-track frame captured (``DB020002_1.2``) fits its layout,
+    so this also requires the frame's own firmware text to name a legacy track
+    (``SU`` or ``WI`` at bytes 45..46). Anything else is left unparsed rather
+    than read at offsets that may be wrong.
+    """
+    if len(frame) < OFFSET_FIRMWARE_TRACK + 2:
+        return False
+    if frame[OFFSET_API_VERSION] < PROFILE_FIELDS_MIN_API:
+        return False
+    track = bytes(frame[OFFSET_FIRMWARE_TRACK : OFFSET_FIRMWARE_TRACK + 2])
+    return track in LEGACY_FIRMWARE_TRACKS
+
+
 def parse_status(frame: Sequence[int]) -> dict[str, Any]:
     """Decode a status frame into a flat dict.
 
@@ -63,8 +116,26 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
     into ``{field: None, ...}`` would be indistinguishable from a grill genuinely
     reporting those values, so the whole parse fails instead and the caller keeps
     its last known-good reading.
+
+    A frame is too short below 34 bytes, or below 41 when it reports API version
+    6 or higher - see :func:`status_min_len`.
+
+    Three fields can be ``None`` in a successful parse:
+
+    - ``stepTimeRemaining`` is ``None`` when bytes 20-23 read ``-1``, meaning no
+      countdown (no profile, or the step's timer has not started yet).
+    - ``profileId`` and ``profileStep`` (bytes 36-39) are ``None`` unless the
+      frame reports API version 6 or higher and names a legacy firmware track
+      at bytes 45-46. Prime-track firmware lays these bytes out differently,
+      and that layout is not yet confirmed.
+
+    ``profileStep`` is zero-based. A finished profile is not in the frame: it
+    shows as ``profileActive`` going from ``True`` to ``False``.
     """
     try:
+        needed = status_min_len(frame)
+        if len(frame) < needed:
+            raise GmgError(f"{len(frame)} bytes is too short (need >= {needed})")
         state: dict[str, Any] = {
             # PowerState: 0 Off, 1 On, 2 Fan, 3 Cold Smoke.
             # 'on' is a legacy alias for 'powerState'; both are the same byte.
@@ -98,7 +169,31 @@ def parse_status(frame: Sequence[int]) -> dict[str, Any]:
                 frame[OFFSET_WARN_STATE + 3],
             ),
             "apiVersion": frame[OFFSET_API_VERSION],
+            # Byte 31, GMG's `grillMode`: 1 while a profile runs. Raw, plus the
+            # boolean both GMG apps derive from it.
+            "grillMode": frame[OFFSET_GRILL_MODE],
+            "profileActive": frame[OFFSET_GRILL_MODE] == GRILL_MODE_PROFILE,
         }
+        # Bytes 20-23: the current step's countdown in seconds; -1 is none.
+        remaining = s32(
+            frame[OFFSET_STEP_TIME_REMAINING],
+            frame[OFFSET_STEP_TIME_REMAINING + 1],
+            frame[OFFSET_STEP_TIME_REMAINING + 2],
+            frame[OFFSET_STEP_TIME_REMAINING + 3],
+        )
+        state["stepTimeRemaining"] = None if remaining == STEP_TIME_NONE else remaining
+        # Bytes 36-39: None unless the frame is known to use the legacy layout.
+        legacy = _has_legacy_profile_layout(frame)
+        state["profileId"] = (
+            u16(frame[OFFSET_PROFILE_ID], frame[OFFSET_PROFILE_ID + 1])
+            if legacy
+            else None
+        )
+        state["profileStep"] = (
+            u16(frame[OFFSET_PROFILE_STEP], frame[OFFSET_PROFILE_STEP + 1])
+            if legacy
+            else None
+        )
     except Exception as err:
         raise GmgError(f"could not parse status frame: {err}") from err
 
@@ -130,8 +225,8 @@ def parse_firmware(raw: bytes) -> str:
 
 #: Model prefixes at bytes 2-3 of the ``UN!`` reply (after the ``UN``).
 #: Conservative on purpose: JB is verified against hardware (an owner-confirmed
-#: Jim Bowie reporting ``UNJB02SUF0_2.3``, 2026-07-30); DB is corroborated by
-#: GMG's own ``DBWF`` app-manual designator but has not been seen on hardware.
+#: Jim Bowie reporting ``UNJB02SUF0_2.3``, 2026-07-30), and DB against a
+#: contributor's Daniel Boone Prime reporting ``UNDB020002_1.2`` (README.md).
 #: Anything else returns ``None`` rather than a guess.
 _MODEL_PREFIXES = {
     "JB": "Jim Bowie",
