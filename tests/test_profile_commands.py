@@ -165,8 +165,59 @@ def test_start_profile_refuses_when_the_status_cannot_be_read(fake_socket):
 def test_start_profile_sends_nothing_for_an_invalid_profile(fake_socket, frame):
     created = fake_socket(lambda msg: frame())
     with pytest.raises(ValueError):
-        Grill("10.0.0.9").start_profile(1, [ProfileStep(550, minutes=5)], 0)
+        Grill("10.0.0.9").start_profile(1, [ProfileStep(551, minutes=5)], 0)
     assert _sent(created) == []
+
+
+def _typed_frame(frame, grill_type: int, power_state: int = 1) -> bytes:
+    """A legacy-track, API 6 status frame reporting ``grill_type``."""
+    raw = bytearray(frame(power_state=power_state))
+    raw[8] = 6
+    raw[35] = grill_type
+    raw[41:52] = b"JB02SUF02.3"
+    return bytes(raw)
+
+
+HOT_PROFILE = (1, [STEP, ProfileStep(550, minutes=5)], PROFILE_END_TURN_OFF)
+
+
+@pytest.mark.parametrize("grill_type", [1, 3])
+def test_start_profile_allows_550_on_the_types_gmg_does(fake_socket, frame, grill_type):
+    status = _typed_frame(frame, grill_type)
+    created = fake_socket(lambda msg: status if msg == CODE_STATUS else b"OK")
+    Grill("10.0.0.9").start_profile(*HOT_PROFILE)
+    assert _sent(created) == [
+        CODE_STATUS,
+        build_profile_command(*HOT_PROFILE, max_grill_temp=550),
+    ]
+
+
+@pytest.mark.parametrize("power", [0, 1])
+@pytest.mark.parametrize("grill_type", [0, 2, None])
+def test_start_profile_refuses_550_on_any_other_type(
+    fake_socket, frame, grill_type, power
+):
+    """Only the poll that reads the type goes out, never the profile."""
+    status = (
+        frame(power_state=power)
+        if grill_type is None
+        else _typed_frame(frame, grill_type, power)
+    )
+    created = fake_socket(lambda msg: status)
+    with pytest.raises(ValueError, match="150-500"):
+        Grill("10.0.0.9").start_profile(*HOT_PROFILE)
+    assert _sent(created) == [CODE_STATUS]
+
+
+def test_start_profile_uses_the_fresh_type_not_the_last_one(fake_socket, frame):
+    reply = {"status": _typed_frame(frame, 3)}
+    created = fake_socket(lambda msg: reply["status"])
+    grill = Grill("10.0.0.9")
+    grill.status()
+    reply["status"] = _typed_frame(frame, 2)
+    with pytest.raises(ValueError):
+        grill.start_profile(*HOT_PROFILE)
+    assert set(_sent(created)) == {CODE_STATUS}
 
 
 @pytest.mark.parametrize("reply", [b"OK", None])

@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import pytest
 
-from gmg_local import GmgError, Grill, parse_status
+from gmg_local import GmgError, Grill, max_grill_temp_for, parse_status
+from gmg_local.const import CODE_STATUS
 from gmg_local.protocol import s32
 
 
@@ -264,3 +265,56 @@ def test_api_6_reply_missing_its_head_is_reported_as_a_bad_header(fake_socket):
     fake_socket(lambda msg: JB_STEP_1_COUNTING[13:])
     with pytest.raises(GmgError, match=r"0 too short: \[\], 1 bad header: \[39\]"):
         Grill("10.0.0.9").status(retries=1)
+
+
+# --- the grill temperature ceiling follows the grill type -----------------
+
+
+@pytest.mark.parametrize(
+    "grill_type,ceiling",
+    [(1, 550), (3, 550), (0, 500), (2, 500), (4, 500), (255, 500), (None, 500)],
+)
+def test_ceiling_for_each_grill_type(grill_type, ceiling):
+    assert max_grill_temp_for(grill_type) == ceiling
+
+
+def test_jim_bowie_accepts_550_after_a_status(fake_socket):
+    """The ceiling comes from the last status; set_temp adds no poll of its own."""
+    created = fake_socket(lambda msg: JB_IDLE if msg == CODE_STATUS else b"OK")
+    grill = Grill("10.0.0.9")
+
+    assert grill.max_grill_temp == 500
+    with pytest.raises(ValueError, match="150-500"):
+        grill.set_temp(550)
+    assert created == []
+
+    grill.status()
+    assert grill.max_grill_temp == 550
+    grill.set_temp(550)
+    with pytest.raises(ValueError, match="150-550"):
+        grill.set_temp(551)
+    assert [data for sock in created for data, _ in sock.sent] == [
+        CODE_STATUS,
+        b"UT550!",
+    ]
+
+
+def test_prime_track_grill_stays_at_500(fake_socket):
+    created = fake_socket(lambda msg: DB_PRIME_LOW_PELLET)
+    grill = Grill("10.0.0.9")
+    grill.status()
+    assert grill.max_grill_temp == 500
+    with pytest.raises(ValueError):
+        grill.set_temp(501)
+    assert len(created) == 1
+
+
+def test_a_failed_poll_keeps_the_last_known_ceiling(fake_socket):
+    reply = {"status": JB_IDLE}
+    fake_socket(lambda msg: reply["status"])
+    grill = Grill("10.0.0.9")
+    grill.status()
+    reply["status"] = None
+    with pytest.raises(GmgError):
+        grill.status()
+    assert grill.max_grill_temp == 550

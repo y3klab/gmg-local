@@ -31,6 +31,7 @@ Requires Python 3.11+. No dependencies.
 | `Grill.firmware(retries=5)` | The firmware string (`UN!`), verbatim - e.g. `UNJB02SUF0_2.3`. Same retry contract as `status()`. |
 | `model_for(firmware)` | Pure. `"Jim Bowie"` for a `JB` firmware prefix, `None` for anything unrecognized. |
 | `Grill.set_temp(f)` / `set_temp_probe(f, n)` | Targets, in Fahrenheit. |
+| `Grill.max_grill_temp` / `max_grill_temp_for(grill_type)` | The highest grill target allowed: 550 on grill types 1 and 3, otherwise 500; see [below](#bytes-20-23-31-and-35-39-cook-profiles). |
 | `Grill.power_on()` / `power_on_cool()` / `power_off()` | Cold smoke is `power_on_cool`. |
 | `Grill.start_profile(profile_id, steps, end_mode)` / `stop_profile()` | Start and stop a cook profile. **Writes, not yet tested on a grill**; see [below](#starting-and-stopping-a-profile). |
 | `build_profile_command(...)` / `validate_profile(...)` | Pure. The bytes `start_profile` sends, and the limits it checks. |
@@ -197,8 +198,17 @@ firmware.
 A Daniel Boone frame on `DB02SUF0_2.3` published with `gmg` 0.0.4 also has its
 `0x03` at byte 35, so byte 35 follows the firmware track, not the model.
 
-GMG's legacy app allows a 550 °F setpoint for grill types 1 and 3. This library
-reports the type but still caps every grill at 500 °F.
+**The type sets the temperature ceiling.** GMG's legacy app allows a 550 °F
+setpoint for grill types 1 and 3 and stops every other type at 500 °F. This
+library does the same, and uses 500 °F whenever the type is unknown: before the
+first `status()`, and on Prime-track firmware. `Grill.max_grill_temp` gives the
+ceiling for the grill as last polled, and `max_grill_temp_for(grill_type)` gives
+it for a type. `set_temp()` does not poll, so call `status()` first to go above
+500 °F.
+
+Type 3 is confirmed on hardware: in a supervised test the maintainer's Jim Bowie
+(`JB02SUF02.3`) accepted `UT550!` and read back a 550 °F setpoint. Type 1 rests
+on GMG's app alone.
 
 ### Starting and stopping a profile
 
@@ -232,13 +242,13 @@ That profile is the legacy app's built-in "Pulled Pork", and is sent as
 | step count | 2 | 1-6 |
 | per step: mode | 1 | 0 time, 1 food probe |
 | per step: minutes | 4 | 0-1499; `0000` on a food-probe step |
-| per step: grill °F | 3 | 150-500 |
+| per step: grill °F | 3 | 150-500, or 150-550 on grill types 1 and 3 |
 | per step: food target °F | 3 | 100-250 or 0; `000` on a time step |
 | end mode | 1 | 0 Turn Off, 1 Keep Warm |
 | `!` | | terminator |
 
 The limits are the ones GMG's legacy app enforces. Anything outside them raises
-`ValueError` and nothing is sent. So does a step given neither `minutes` nor
+`ValueError` and the profile is not sent. So does a step given neither `minutes` nor
 `food_temp`. An explicit `minutes=0` time step is allowed, but what the grill
 does with one is unverified. `stop_profile()` sends `UQ!`.
 
