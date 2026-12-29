@@ -131,6 +131,7 @@ def test_test_cook_frames_decode(
     assert state["profileStep"] == step
     assert state["stepTimeRemaining"] == remaining
     assert state["apiVersion"] == 6
+    assert state["grillType"] == 3
 
 
 def test_step_setpoints_follow_the_profile():
@@ -174,7 +175,7 @@ def test_jim_bowie_at_rest_reads_no_profile():
 
 
 @pytest.mark.parametrize("frame", [DB_PRIME_2026_10_18, DB_PRIME_LOW_PELLET])
-def test_prime_track_frames_leave_profile_id_and_step_unparsed(frame):
+def test_prime_track_frames_leave_35_to_39_unparsed(frame):
     """GMG's Prime app reads these bytes one position earlier.
 
     The legacy offsets are unconfirmed on Prime-track firmware, so the fields
@@ -183,6 +184,7 @@ def test_prime_track_frames_leave_profile_id_and_step_unparsed(frame):
     """
     state = parse_status(frame)
     assert state["apiVersion"] == 5
+    assert state["grillType"] is None
     assert state["profileId"] is None
     assert state["profileStep"] is None
     assert state["profileActive"] is False
@@ -194,17 +196,20 @@ def test_legacy_layout_needs_api_6():
     frame = bytearray(JB_STEP_1_COUNTING)
     frame[8] = 5
     state = parse_status(frame)
+    assert state["grillType"] is None
     assert state["profileStep"] is None
     assert state["profileActive"] is True  # byte 31 does not depend on it
 
 
 def test_legacy_layout_needs_a_legacy_firmware_track():
-    """Digits at bytes 45-46, as on Prime-track firmware, leave 36-39 unparsed."""
+    """Digits at bytes 45-46, as on Prime-track firmware, leave 35-39 unparsed."""
     frame = bytearray(JB_STEP_1_COUNTING)
     frame[45:47] = b"00"
     assert parse_status(frame)["profileId"] is None
+    assert parse_status(frame)["grillType"] is None
     frame[45:47] = b"WI"  # GMG's legacy app's alternate track
     assert parse_status(frame)["profileId"] == 6
+    assert parse_status(frame)["grillType"] == 3
 
 
 @pytest.mark.parametrize("api_version", [6, 7])
@@ -227,11 +232,12 @@ def test_older_firmware_keeps_the_34_byte_floor(length):
 
 
 @pytest.mark.parametrize("length", [41, 46])
-def test_api_6_frames_without_the_track_leave_36_to_39_unparsed(length):
+def test_api_6_frames_without_the_track_leave_35_to_39_unparsed(length):
     """Long enough to accept, but nothing says which layout the frame uses."""
     state = parse_status(JB_STEP_1_COUNTING[:length])
     assert state["profileActive"] is True
     assert state["stepTimeRemaining"] == 287
+    assert state["grillType"] is None
     assert state["profileId"] is None
     assert state["profileStep"] is None
 

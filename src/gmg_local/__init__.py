@@ -20,6 +20,8 @@ from .const import (
     POLL_IDLE,
     POWER_STATE,
     PROBE_TARGET_CLEAR,
+    PROFILE_END_KEEP_WARM,
+    PROFILE_END_TURN_OFF,
     STATUS_MIN_LEN,
     STATUS_OBSERVED_LEN,
     UDP_PORT,
@@ -28,15 +30,19 @@ from .discovery import discover, grills
 from .grill import Grill
 from .protocol import (
     GmgError,
+    ProfileStep,
+    build_profile_command,
     model_for,
     parse_firmware,
     parse_status,
     poll_interval_for,
+    reply_looks_ok,
     u16,
     u32,
+    validate_profile,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 #: Backwards-compatible alias. The class was lowercase ``grill`` in the code
 #: this was extracted from; ``Grill`` is the canonical name.
@@ -45,6 +51,8 @@ grill = Grill
 __all__ = [
     "Grill",
     "GmgError",
+    "ProfileStep",
+    "build_profile_command",
     "discover",
     "grills",
     "grill",
@@ -52,6 +60,8 @@ __all__ = [
     "parse_firmware",
     "parse_status",
     "poll_interval_for",
+    "reply_looks_ok",
+    "validate_profile",
     "u16",
     "u32",
     "FIRE_STATE",
@@ -61,6 +71,8 @@ __all__ = [
     "MIN_TEMP_F_PROBE",
     "MAX_TEMP_F_PROBE",
     "PROBE_TARGET_CLEAR",
+    "PROFILE_END_KEEP_WARM",
+    "PROFILE_END_TURN_OFF",
     "POLL_ACTIVE",
     "POLL_IDLE",
     "STATUS_MIN_LEN",
