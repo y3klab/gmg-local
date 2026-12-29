@@ -13,6 +13,7 @@ from __future__ import annotations
 from .const import (
     FIRE_STATE,
     MAX_TEMP_F,
+    MAX_TEMP_F_HIGH,
     MAX_TEMP_F_PROBE,
     MIN_TEMP_F,
     MIN_TEMP_F_PROBE,
@@ -32,6 +33,7 @@ from .protocol import (
     GmgError,
     ProfileStep,
     build_profile_command,
+    max_grill_temp_for,
     model_for,
     parse_firmware,
     parse_status,
@@ -41,7 +43,7 @@ from .protocol import (
     validate_profile,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 #: Backwards-compatible alias. The class was lowercase ``grill`` in the code
 #: this was extracted from; ``Grill`` is the canonical name.
@@ -55,6 +57,7 @@ __all__ = [
     "discover",
     "grills",
     "grill",
+    "max_grill_temp_for",
     "model_for",
     "parse_firmware",
     "parse_status",
@@ -66,6 +69,7 @@ __all__ = [
     "POWER_STATE",
     "MIN_TEMP_F",
     "MAX_TEMP_F",
+    "MAX_TEMP_F_HIGH",
     "MIN_TEMP_F_PROBE",
     "MAX_TEMP_F_PROBE",
     "PROBE_TARGET_CLEAR",

@@ -17,6 +17,7 @@ from .const import (
     CODE_SERIAL,
     CODE_STATUS,
     MAX_TEMP_F,
+    MAX_TEMP_F_HIGH,
     MAX_TEMP_F_PROBE,
     MIN_TEMP_F,
     MIN_TEMP_F_PROBE,
@@ -31,9 +32,11 @@ from .protocol import (
     GmgError,
     ProfileStep,
     build_profile_command,
+    max_grill_temp_for,
     parse_firmware,
     parse_status,
     status_min_len,
+    validate_profile,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -79,6 +82,15 @@ class Grill:
     def serial_number(self) -> str:
         """The serial number reported at discovery, e.g. ``GMG...``."""
         return self._serial_number
+
+    @property
+    def max_grill_temp(self) -> int:
+        """The highest target :meth:`set_temp` accepts now, in Fahrenheit.
+
+        Follows the grill type in the last accepted :meth:`status`; reading it
+        sends nothing. 500 until a status has reported a type that allows 550.
+        """
+        return max_grill_temp_for(self.state.get("grillType"))
 
     # --- reads ------------------------------------------------------------
 
@@ -187,10 +199,16 @@ class Grill:
     # --- writes -----------------------------------------------------------
 
     def set_temp(self, target_temp: int) -> bytes | None:
-        """Set the grill's target temperature, in Fahrenheit."""
-        if target_temp < MIN_TEMP_F or target_temp > MAX_TEMP_F:
+        """Set the grill's target temperature, in Fahrenheit.
+
+        :raises ValueError: if the target is below 150 or above
+            :attr:`max_grill_temp`; nothing is sent. That ceiling is 500 until
+            :meth:`status` has been read, because this method does not poll.
+        """
+        ceiling = self.max_grill_temp
+        if target_temp < MIN_TEMP_F or target_temp > ceiling:
             raise ValueError(
-                f"grill target {target_temp}F outside {MIN_TEMP_F}-{MAX_TEMP_F}F"
+                f"grill target {target_temp}F outside {MIN_TEMP_F}-{ceiling}F"
             )
         return self.send(b"UT" + str(target_temp).encode() + b"!")
 
@@ -241,19 +259,28 @@ class Grill:
 
         Polls :meth:`status` first and sends nothing unless power state is On,
         as GMG's app refuses with "You must start the grill first". A fresh poll
-        is used because :attr:`state` may be hours old.
+        is used because :attr:`state` may be hours old. The same poll gives the
+        grill type, which decides whether a step may go above 500 F.
 
         :param end_mode: ``PROFILE_END_TURN_OFF`` or ``PROFILE_END_KEEP_WARM``.
         :returns: the raw reply, or ``None`` if none came. Neither says whether
             the profile started: check ``profileActive`` in a later status.
-        :raises ValueError: if the profile is out of bounds; nothing is sent.
+        :raises ValueError: if the profile is out of bounds; it is not sent. A
+            profile no grill type allows is rejected before the poll too.
         :raises GmgError: if the grill is not lit, or its status cannot be read.
 
         .. warning::
            UNVERIFIED against hardware - no grill has been sent this command yet.
         """
-        command = build_profile_command(profile_id, steps, end_mode)
-        power = self.status()["powerState"]
+        validate_profile(profile_id, steps, end_mode, max_grill_temp=MAX_TEMP_F_HIGH)
+        state = self.status()
+        command = build_profile_command(
+            profile_id,
+            steps,
+            end_mode,
+            max_grill_temp=max_grill_temp_for(state["grillType"]),
+        )
+        power = state["powerState"]
         if power != POWER_STATE_ON:
             raise GmgError(
                 f"grill at {self._ip} must be on before a profile can start "

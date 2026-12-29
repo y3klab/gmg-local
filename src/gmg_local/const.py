@@ -36,7 +36,15 @@ CODE_PROFILE_STOP = b"UQ!"
 # --- temperature bounds ---------------------------------------------------
 
 MIN_TEMP_F = 150
+#: Ceiling for every grill not known to go higher. For one grill's own ceiling
+#: use :func:`~gmg_local.protocol.max_grill_temp_for` or ``Grill.max_grill_temp``.
 MAX_TEMP_F = 500
+#: Ceiling for the grill types in :data:`HIGH_TEMP_GRILL_TYPES`.
+MAX_TEMP_F_HIGH = 550
+#: Grill types (status byte 35) GMG's legacy app allows a 550 F setpoint for.
+#: Confirmed on hardware for type 3 only: a Jim Bowie (``JB02SUF02.3``) accepted
+#: ``UT550!`` and read back a 550 F setpoint.
+HIGH_TEMP_GRILL_TYPES = frozenset({1, 3})
 
 MIN_TEMP_F_PROBE = 32
 MAX_TEMP_F_PROBE = 257
@@ -100,8 +108,8 @@ OFFSET_FIRE_STATE_PROGRESS = 33
 # are applied only when the frame names a legacy firmware track - see
 # :data:`LEGACY_FIRMWARE_TRACKS`.
 
-#: GMG's grill type code. The Jim Bowie reports 3. GMG's legacy app allows a
-#: 550 F setpoint for types 1 and 3; this library does not act on it.
+#: GMG's grill type code. The Jim Bowie reports 3. It decides the highest
+#: setpoint allowed - see :data:`HIGH_TEMP_GRILL_TYPES`.
 OFFSET_GRILL_TYPE = 35
 OFFSET_PROFILE_ID = 36  # + 37 high byte
 OFFSET_PROFILE_STEP = 38  # + 39 high byte, zero-based

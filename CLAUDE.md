@@ -36,7 +36,10 @@ Home Assistant. Don't put I/O in it.
   concurrent conversations lose messages.
 - **The `Grill` class exposes bounds as class attributes** (`MIN_TEMP_F`, `MAX_TEMP_F`,
   `MAX_TEMP_F_PROBE`, `PROBE_TARGET_CLEAR`). Consumers read them off the instance - moving
-  them breaks callers silently.
+  them breaks callers silently. `MAX_TEMP_F` (500) is the default ceiling, not every grill's:
+  types 1 and 3 go to 550, as in GMG's app, and `max_grill_temp_for` in `protocol.py` is the
+  one place that rule lives. A Jim Bowie (type 3, `JB02SUF02.3`) accepted `UT550!` and read
+  back 550; type 1 is unconfirmed on hardware.
 - Public API is re-exported from `__init__.py`. `grills` is a back-compat alias for
   `discover`, and `grill` for `Grill`.
 - **Commit subjects are plain imperative, at most 72 characters.** The subject is one

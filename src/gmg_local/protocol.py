@@ -13,12 +13,14 @@ from typing import Any, Sequence
 from .const import (
     CODE_PROFILE_START,
     GRILL_MODE_PROFILE,
+    HIGH_TEMP_GRILL_TYPES,
     LEGACY_FIRMWARE_TRACKS,
     MAX_PROFILE_FOOD_TEMP_F,
     MAX_PROFILE_ID,
     MAX_PROFILE_STEP_MINUTES,
     MAX_PROFILE_STEPS,
     MAX_TEMP_F,
+    MAX_TEMP_F_HIGH,
     MIN_PROFILE_FOOD_TEMP_F,
     MIN_TEMP_F,
     OFFSET_API_VERSION,
@@ -257,6 +259,17 @@ def model_for(firmware: str) -> str | None:
     return _MODEL_PREFIXES.get(firmware[2:4])
 
 
+def max_grill_temp_for(grill_type: int | None) -> int:
+    """The highest grill temperature, in Fahrenheit, a grill type accepts.
+
+    :param grill_type: ``grillType`` from a parsed status, or ``None`` if unknown.
+
+    550 for the types GMG's legacy app allows it for (1 and 3), and 500 for any
+    other type or an unknown one.
+    """
+    return MAX_TEMP_F_HIGH if grill_type in HIGH_TEMP_GRILL_TYPES else MAX_TEMP_F
+
+
 @dataclass(frozen=True)
 class ProfileStep:
     """One step of a cook profile: hold a grill temperature until something.
@@ -296,7 +309,8 @@ def validate_profile(
 ) -> None:
     """Check a cook profile against the limits GMG's legacy app enforces.
 
-    :param max_grill_temp: the highest grill temperature a step may ask for.
+    :param max_grill_temp: the highest grill temperature a step may ask for;
+        :func:`max_grill_temp_for` gives it for a grill type.
     :raises ValueError: naming the first value out of bounds.
 
     A food target of 0 is accepted because GMG's app accepts it. What a grill
